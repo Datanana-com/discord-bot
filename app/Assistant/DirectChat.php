@@ -230,7 +230,6 @@ final class DirectChat
 
                         $ms = (int) round((microtime(true) - $receivedAt) * 1000);
                         $this->log('info', 'Answered a DM', ['ms' => $ms, 'characters' => mb_strlen($answer)]);
-                        $this->tell($message, $voice, mb_strlen($text), 'answered', null, mb_strlen($answer), $ms);
 
                         // An answer to something said before /forget isn't remembered either.
                         if ($forgotten === $this->forgotten) {
@@ -239,7 +238,10 @@ final class DirectChat
 
                         // What the bot heard comes first, so the person sees when whisper misheard. Voice messages
                         // show no text in the DM, so the quote is also what later prompts have of their words.
-                        return $this->send($channel, $voice ? "> 🎤 {$text}\n{$answer}" : $answer)->then(function () use ($task, $hard, $message, $forgotten) {
+                        return $this->send($channel, $voice ? "> 🎤 {$text}\n{$answer}" : $answer)->then(function () use ($task, $hard, $message, $forgotten, $voice, $text, $answer, $ms) {
+                            // Told once the answer is in the DM, so that a send that fails is one 'failed' and not also 'answered'.
+                            $this->tell($message, $voice, mb_strlen($text), 'answered', null, mb_strlen($answer), $ms);
+
                             // Once the answer is in the DM, so that it is among the messages the lookup gets.
                             if ($task !== null) {
                                 $this->lookUp($task, $hard, $message, $forgotten);
