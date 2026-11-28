@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Assistant;
 
+use App\Console\DmEvents;
 use App\Support\CommandFailedException;
 use App\Voice\Claude;
 use App\Voice\VoiceSession;
@@ -111,6 +112,8 @@ final class DirectChat
 
     private readonly Lookups $lookups;
 
+    private readonly DmEvents $console;
+
     /** @var array<int, PromiseInterface<string|null>> The tasks not over, by object ID, to stop them. */
     private array $lookingUp = [];
 
@@ -124,6 +127,7 @@ final class DirectChat
     ) {
         $this->queue = resolve(null);
         $this->lookups = Lookups::fromEnv($discord->getLoop(), $this->log(...));
+        $this->console = DmEvents::fromEnv(fn (string $level, string $message) => $this->log($level, $message));
     }
 
     /**
@@ -208,6 +212,8 @@ final class DirectChat
                 }
 
                 if ($text === '') {
+                    $this->tell($message, true, 0, 'not-heard', 'nothing heard');
+
                     return $this->send($channel, self::NOT_HEARD);
                 }
 
@@ -222,7 +228,9 @@ final class DirectChat
                             throw new RuntimeException('Claude gave an empty answer.');
                         }
 
-                        $this->log('info', 'Answered a DM', ['ms' => (int) round((microtime(true) - $receivedAt) * 1000), 'characters' => mb_strlen($answer)]);
+                        $ms = (int) round((microtime(true) - $receivedAt) * 1000);
+                        $this->log('info', 'Answered a DM', ['ms' => $ms, 'characters' => mb_strlen($answer)]);
+                        $this->tell($message, $voice, mb_strlen($text), 'answered', null, mb_strlen($answer), $ms);
 
                         // An answer to something said before /forget isn't remembered either.
                         if ($forgotten === $this->forgotten) {
@@ -238,8 +246,9 @@ final class DirectChat
                             }
                         });
                     })
-                    ->catch(function (Throwable $e) use ($channel, $voice, $text) {
+                    ->catch(function (Throwable $e) use ($message, $channel, $voice, $text, $receivedAt) {
                         $this->log('warning', 'Could not answer a DM: ' . $e->getMessage());
+                        $this->tell($message, $voice, mb_strlen($text), 'failed', 'claude error', null, (int) round((microtime(true) - $receivedAt) * 1000));
 
                         // The quote is still posted: without it, the words of a voice message are in the DM nowhere.
                         return $this->send($channel, ($voice ? "> 🎤 {$text}\n" : '') . "Sorry, I couldn't get an answer from Claude. ({$e->getMessage()})");
@@ -340,12 +349,15 @@ final class DirectChat
 
                 return $text;
             })
-            ->catch(function (Throwable $e) use ($channel) {
+            ->catch(function (Throwable $e) use ($message, $channel) {
                 if ($e instanceof VoiceMessageTooLongException) {
+                    $this->tell($message, true, 0, 'refused', 'voice message too long');
+
                     return $this->send($channel, $e->getMessage())->then(fn () => null);
                 }
 
                 $this->log('warning', 'Could not transcribe a voice message: ' . self::reason($e));
+                $this->tell($message, true, 0, 'failed', 'voice message not transcribed');
 
                 return $this->send($channel, "Sorry, I couldn't transcribe that voice message.")->then(fn () => null);
             })
@@ -528,6 +540,35 @@ final class DirectChat
 
             throw $e;
         });
+    }
+
+    /**
+     * Tells the console how a DM went: ids, lengths and the outcome, never what was said or answered.
+     *
+     * @param string|null $reason One of a few fixed phrases, never a message that could quote the text.
+     */
+    private function tell(Message $message, bool $voice, int $textLength, string $outcome, ?string $reason = null, ?int $replyLength = null, ?int $ms = null): void
+    {
+        $this->console->report(self::event($message, $voice, $textLength, $outcome, $reason, $replyLength, $ms));
+    }
+
+    /**
+     * What the console is told about a DM.
+     *
+     * @return array<string, mixed>
+     */
+    public static function event(Message $message, bool $voice, int $textLength, string $outcome, ?string $reason = null, ?int $replyLength = null, ?int $ms = null): array
+    {
+        return [
+            'discord_message_id' => $message->id === null ? null : (string) $message->id,
+            'author_id' => (string) $message->author->id,
+            'voice' => $voice,
+            'text_len' => $textLength,
+            'outcome' => $outcome,
+            'reason' => $reason,
+            'reply_len' => $replyLength,
+            'duration_ms' => $ms,
+        ];
     }
 
     /**

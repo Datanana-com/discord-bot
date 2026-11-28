@@ -32,6 +32,8 @@
 | `FFMPEG_BINARY` | `ffmpeg` | Path to ffmpeg, which encodes Piper's speech for Discord, taking the silence off its start and end, and converts the voice messages sent in DMs for whisper.cpp. During a call one ffmpeg is always running and waiting for the next sentence, so that no sentence waits for it to start. The voice library always uses the `ffmpeg` on your `PATH`. |
 | `STATS_DATABASE` | `databases/stats.sqlite` | SQLite database for the usage statistics, each server's settings, each person's privacy settings, and who opted out of being recorded. It is created on the first start. |
 | `MEMORY_PATH` | `memories` | Where the bot keeps what it remembers about each person, one file per person, and in its `groups` folder what it remembers about each group of people it has calls with. |
+| `BOT_CONSOLE_URL` | | The bot console's address, e.g. `http://127.0.0.1:4780`. When set, the bot tells it about every DM it handles, so that the console's history shows them: see [Direct messages in the console](direct-messages.md#direct-messages-in-the-console). Empty or unset: nothing is reported. |
+| `BOT_CONSOLE_KEY_FILE` | | Path to a file that holds the key (as plain text, read as it is, without its trailing newline) the bot signs those reports with. Read when the first report is made. Without it, or when it can't be read, nothing is reported and the log says so once. |
 
 `VOICE_WAKE_WORD`, `WHISPER_LANGUAGE`, `PIPER_MODEL` and `CLAUDE_MODEL` are the defaults for every server the bot is in. Each server can change its own with `/settings`.
 
