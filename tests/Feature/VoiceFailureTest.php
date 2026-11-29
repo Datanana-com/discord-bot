@@ -347,11 +347,16 @@ final class VoiceFailureTest extends VoiceTestCase
     /**
      * The bot's caches of who people are, which fail on demand: see {@see $noNames}.
      */
-    protected function userNames(array $names = self::MEMBERS + self::BOTS): object
+    protected function userNames(array $names = self::MEMBERS + self::BOTS, ?\Closure $fetch = null): object
     {
-        return new class (parent::userNames($names), $this) {
+        return new class (parent::userNames($names, $fetch), $this) {
             public function __construct(private object $names, private VoiceFailureTest $test)
             {
+            }
+
+            public function fetch(string $id): \React\Promise\PromiseInterface
+            {
+                return $this->names->fetch($id);
             }
 
             public function get(string $key, string $id): ?object

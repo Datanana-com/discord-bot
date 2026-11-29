@@ -7,10 +7,13 @@ namespace Tests\Feature;
 use App\Analytics\Usage;
 use App\Assistant\LookupSlots;
 use App\Assistant\Memory;
+use App\Console\Link;
 use App\Voice\VoiceSession;
 use Discord\Builders\MessageBuilder;
 use Discord\Discord;
+use Discord\Factory\Factory;
 use Discord\Helpers\Collection;
+use Discord\Http\Http;
 use Discord\Parts\Channel\Channel;
 use Discord\Voice\Exceptions\Channels\AudioAlreadyPlayingException;
 use Discord\Voice\Processes\OpusDecoderInterface;
@@ -98,6 +101,9 @@ abstract class VoiceTestCase extends TestCase
 
     /** @var list<string> Messages posted in the voice channel's text chat. */
     protected array $sent = [];
+
+    /** @var array<string, Channel> The channels the bot's cache knows by ID, other than the calls'. */
+    protected array $knownChannels = [];
 
     /** @var list<int> The flags of each message in {@see $sent}: Discord's message flags, like the one that shows no link previews. */
     protected array $sentFlags = [];
@@ -198,11 +204,15 @@ abstract class VoiceTestCase extends TestCase
         $logger = new Logger('test', [$this->logs]);
         $discord = static::getStubBuilder(Discord::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getLogger', 'getLoop', 'joinVoiceChannel', '__get'])
+            ->onlyMethods(['getLogger', 'getLoop', 'joinVoiceChannel', '__get', 'getChannel', 'getHttpClient', 'getFactory'])
             ->getStub();
+        // What a part needs of the bot to be made, as the reply a message is posted as is.
+        $discord->method('getHttpClient')->willReturn(static::getStubBuilder(Http::class)->disableOriginalConstructor()->getStub());
+        $discord->method('getFactory')->willReturn(static::getStubBuilder(Factory::class)->disableOriginalConstructor()->getStub());
+        $discord->method('getChannel')->willReturnCallback(fn (string $id) => $this->knownChannels[$id] ?? null);
         $discord->method('__get')->willReturnCallback(fn (string $name) => match ($name) {
             'id' => self::BOT_ID,
-            'users' => $this->userNames(),
+            'users' => $this->userNames(fetch: $this->fetchUser(...)),
             default => null,
         });
         $discord->method('getLogger')->willReturn($logger);
@@ -212,6 +222,7 @@ abstract class VoiceTestCase extends TestCase
 
     protected function tearDown(): void
     {
+        Link::reset();
         // A call is summarized after it stopped, which must be over before its recordings are deleted.
         await(all(array_map(fn (VoiceSession $session) => $session->stop(), VoiceSession::unfinished())));
         // A call a test left starting, as when the bot never got to join, is not starting in the next test.
@@ -234,6 +245,16 @@ abstract class VoiceTestCase extends TestCase
         }
 
         exec('rm -rf ' . escapeshellarg($this->recordings));
+    }
+
+    /**
+     * What fetching a user from Discord gives: someone whose DM channel can be opened. Only DM tests know any.
+     *
+     * @return PromiseInterface<object>
+     */
+    protected function fetchUser(string $id): PromiseInterface
+    {
+        return reject(new \LogicException('Nobody can be fetched here.'));
     }
 
     /**
@@ -318,15 +339,20 @@ abstract class VoiceTestCase extends TestCase
      *
      * @param array<string, string> $names The display name of each user, by ID.
      */
-    protected function userNames(array $names = self::MEMBERS + self::BOTS): object
+    protected function userNames(array $names = self::MEMBERS + self::BOTS, ?\Closure $fetch = null): object
     {
-        return new class ($names, self::BOTS) {
+        return new class ($names, self::BOTS, $fetch) {
             /**
              * @param array<string, string> $names
              * @param array<string, string> $bots
              */
-            public function __construct(private array $names, private array $bots)
+            public function __construct(private array $names, private array $bots, private ?\Closure $fetch)
             {
+            }
+
+            public function fetch(string $id): PromiseInterface
+            {
+                return ($this->fetch ?? fn () => reject(new \LogicException('Nobody can be fetched here.')))($id);
             }
 
             public function get(string $key, string $id): ?object

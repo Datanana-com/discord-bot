@@ -29,6 +29,10 @@ Merged into master, newest first: #46 Haiku 5.5 is what "haiku" means (merge 524
 
 The briefs pin their "Where in the code" to the master of their day: #35 and #36 to 689e1ca, #37 to #42 to 906c3c6 (`git merge-base origin/master origin/<branch>`). Master has moved since: #31 (`guarded()`, `apologize()`, `abandon()`, `FailedReply::WHISPER` in `handleUtterance()`), #34 (`player()`, `Asked Claude`, `Claude started answering`, `Started speaking` at the first packet) and #25/#33 (`$seconds` in `handleUtterance()`, the server) reshaped `VoiceSession`: re-read the methods before trusting a brief's description of them.
 
+## Assistant relay and /todo (2026-11-29)
+
+`feature/assistant-relay-todo`, stacked on #57 (`app/Console/DmEvents.php`), for the console contract in `tracker/docs/bot-console-contract.md`: `App\Console\{Client, Link, Settings, State, Posting}`, `App\Assistant\{Relay, Todo, NoSpeech}`, `TodoCommand`; `MessageCreate` routes allowlisted DMs to `Relay`, `chat:` to `DirectChat::receive($message, $discord, $text)`. Docs: `docs/direct-messages.md#relay-to-the-assistant`. Tests: `RelayTest`, `Commands/TodoCommandTest`, `Unit/Console/*`. Merge #57 first, then master into this branch.
+
 ## Collision map
 
 `app/Voice/VoiceSession.php` will be touched by every brief.

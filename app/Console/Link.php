@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Console;
+
+use App\Assistant\Relay;
+use App\Assistant\Todo;
+use Discord\Discord;
+
+/**
+ * The bot's side of the bot console: one signed client and what polls it.
+ *
+ * Settings every 30 seconds, the relays to post every 10, the requests' status changes every 60. They start when
+ * the bot is ready, so that an answer still open when the bot restarted is delivered without waiting for a DM.
+ * Without BOT_CONSOLE_URL and a readable key there is no link: the bot does what it did before there was a console.
+ */
+final class Link
+{
+    private const float SETTINGS_SECONDS = 30.0;
+
+    private const float RELAYS_SECONDS = 10.0;
+
+    private const float REQUESTS_SECONDS = 60.0;
+
+    private static ?self $current = null;
+
+    /** Whether the console turned out not to be set up: asked once, so that a missing key is one warning, not one a DM. */
+    private static bool $absent = false;
+
+    private function __construct(
+        public readonly Settings $settings,
+        public readonly Relay $relay,
+        public readonly Todo $todo,
+        private readonly Discord $discord,
+    ) {
+    }
+
+    /**
+     * The link to the console, or null when there is none.
+     */
+    public static function for(Discord $discord): ?self
+    {
+        if (self::$current !== null || self::$absent) {
+            return self::$current;
+        }
+
+        $log = fn (string $level, string $message, array $context = []) => $discord->getLogger()->log($level, $message, $context);
+        $client = Client::fromEnv($log);
+
+        if (! $client->configured()) {
+            self::$absent = true;
+
+            return null;
+        }
+
+        $settings = new Settings($client, $log);
+        $state = State::fromEnv($log);
+
+        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), $discord);
+    }
+
+    /**
+     * Forgets the link, and with it what it knows of the console.
+     */
+    public static function reset(): void
+    {
+        self::$current = null;
+        self::$absent = false;
+    }
+
+    /**
+     * Fetches the settings, and from then on polls the console.
+     */
+    public function start(): void
+    {
+        $loop = $this->discord->getLoop();
+
+        $this->settings->refresh();
+        $loop->addPeriodicTimer(self::SETTINGS_SECONDS, fn () => $this->settings->refresh());
+        $loop->addPeriodicTimer(self::RELAYS_SECONDS, fn () => $this->relay->deliver());
+        $loop->addPeriodicTimer(self::REQUESTS_SECONDS, fn () => $this->todo->poll());
+    }
+}

@@ -10,6 +10,7 @@ use App\Logs\Logger;
 use Discord\Discord;
 use ReflectionClass;
 use App\Logs\Failures;
+use App\Console\Link;
 use App\Voice\Meeting;
 use App\Voice\Retention;
 use App\Analytics\Usage;
@@ -113,6 +114,8 @@ final class Application
 
                 // Deletes old recordings now and every hour, when RECORDINGS_RETENTION_DAYS is set.
                 Retention::fromEnv($discord->getLogger())?->start($discord->getLoop());
+                // The bot console: its settings, the Assistant's answers to post and the requests' status changes.
+                Link::for($discord)?->start();
                 // And what calls the bot didn't get to end, as when it crashed, left in the temp folder.
                 VoiceSession::deleteDecoderFiles();
 
