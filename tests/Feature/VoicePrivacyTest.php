@@ -47,11 +47,12 @@ final class VoicePrivacyTest extends CommandTestCase
         $this->inCall('555', '666');
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
         $this->privacy('555', UserSettings::AFTER_SHARE);
+        $this->privacy('666', UserSettings::WHEN_ASKED);
 
         $this->ask($vc, '555', self::QUESTION);
         $this->ask($vc, '666', self::QUESTION);
 
-        // Alice gets the memory of her group with Bob, which isn't hers alone. Bob chose nothing: he still gets his own.
+        // Alice gets the memory of her group with Bob, which isn't hers alone. Bob chose whenever he asks: he gets his own.
         $this->assertSame(
             "What you remember about Alice and Bob together:\n\n" . self::TRIP . "\n\n"
             . "Transcript of the voice call so far:\n\nAlice: " . self::QUESTION . "\n\n" . $this->asking('Alice', self::QUESTION),
@@ -69,21 +70,46 @@ final class VoicePrivacyTest extends CommandTestCase
         await($session->stop());
     }
 
-    public function testTheDefaultKeepsUsingItWheneverTheyAsk(): void
+    public function testNobodyWhoChoseNothingHasTheirPersonalMemoryUsedInACallWithOthers(): void
     {
         $this->inCall('555', '666');
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->ask($vc, '555', self::QUESTION);
+        $this->ask($vc, '666', self::QUESTION);
 
-        $this->assertStringStartsWith("What you remember about Alice:\n\n" . self::ALICE . "\n\n", $this->claudeCalls()[0]['prompt']);
+        // Only the memory of their group with each other, which isn't either's alone, is used.
+        foreach ($this->claudeCalls() as $call) {
+            $this->assertStringStartsWith("What you remember about Alice and Bob together:\n\n" . self::TRIP . "\n\n", $call['prompt']);
+            $this->assertStringNotContainsString('Bananas', $call['prompt']);
+            $this->assertStringNotContainsString('multiplayer', $call['prompt']);
+        }
+        await($session->stop());
+    }
 
-        // Choosing the default again is the same.
-        $this->privacy('555', UserSettings::AFTER_SHARE);
+    public function testChoosingWheneverTheyAskUsesItAgain(): void
+    {
+        $this->inCall('555', '666');
+        $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
         $this->privacy('555', UserSettings::WHEN_ASKED);
+
         $this->ask($vc, '555', self::QUESTION);
 
-        $this->assertStringStartsWith("What you remember about Alice:\n\n" . self::ALICE . "\n\n", $this->claudeCalls()[1]['prompt']);
+        $this->assertStringStartsWith("What you remember about Alice:\n\n" . self::ALICE . "\n\n", $this->claudeCalls()[0]['prompt']);
+        await($session->stop());
+    }
+
+    public function testItIsLeftOutWhenSomeoneElseSpokeEarlierEvenIfTheyHaveLeft(): void
+    {
+        $this->inCall('555', '666');
+        $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
+        $this->ask($vc, '666', self::QUESTION);
+        $this->leaves('666');
+
+        $this->ask($vc, '555', self::QUESTION);
+
+        // Bob is gone, but his words are in the transcript Alice's prompt holds, and her memory would sit beside them.
+        $this->assertStringNotContainsString('Bananas', $this->claudeCalls()[1]['prompt']);
         await($session->stop());
     }
 
@@ -139,13 +165,13 @@ final class VoicePrivacyTest extends CommandTestCase
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->ask($vc, '555', self::QUESTION);
-        $this->privacy('555', UserSettings::AFTER_SHARE);
-        $this->ask($vc, '555', self::QUESTION);
         $this->privacy('555', UserSettings::WHEN_ASKED);
+        $this->ask($vc, '555', self::QUESTION);
+        $this->privacy('555', UserSettings::AFTER_SHARE);
         $this->ask($vc, '555', self::QUESTION);
 
         $this->assertSame(
-            [true, false, true],
+            [false, true, false],
             array_map(fn (array $call) => str_contains($call['prompt'], 'Bananas'), $this->claudeCalls()),
         );
         await($session->stop());
@@ -338,7 +364,7 @@ final class VoicePrivacyTest extends CommandTestCase
     public static function answersThatDoNotDependOnIt(): array
     {
         return [
-            'the default setting' => [fn (self $test, Channel $channel) => null],
+            'they chose to use it whenever asked' => [fn (self $test, Channel $channel) => $test->usesMemoryWhenAsked('555')],
             'they shared it' => [function (self $test, Channel $channel) {
                 $test->privacy('555', UserSettings::AFTER_SHARE);
                 $test->share('555', $channel);

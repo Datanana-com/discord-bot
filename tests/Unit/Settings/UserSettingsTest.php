@@ -30,21 +30,21 @@ final class UserSettingsTest extends TestCase
 
     public function testSomeoneWhoChoseNothingHasTheDefaults(): void
     {
-        // The personal memory is used when its owner asks, as it was before /privacy.
-        $this->assertSame(['personal_memory_in_calls' => 'when_asked'], $this->settings->find('555'));
+        // Personal memory stays out of calls with others until its owner shares it, unless they chose otherwise.
+        $this->assertSame(['personal_memory_in_calls' => 'after_share'], $this->settings->find('555'));
         $this->assertSame(UserSettings::DEFAULTS, $this->settings->find('555'));
         $this->assertSame([], $this->logs->getRecords());
     }
 
     public function testKeepsEachPersonsSettings(): void
     {
-        $this->assertTrue($this->settings->save('555', ['personal_memory_in_calls' => UserSettings::AFTER_SHARE]));
+        $this->assertTrue($this->settings->save('555', ['personal_memory_in_calls' => UserSettings::WHEN_ASKED]));
 
-        $this->assertSame(['personal_memory_in_calls' => 'after_share'], $this->settings->find('555'));
+        $this->assertSame(['personal_memory_in_calls' => 'when_asked'], $this->settings->find('555'));
         $this->assertSame(UserSettings::DEFAULTS, $this->settings->find('666'), 'Someone else is not affected.');
 
         // They are in the database, so they outlive the bot restarting.
-        $this->assertSame('after_share', (new UserSettings(new Logger('test')))->find('555')['personal_memory_in_calls']);
+        $this->assertSame('when_asked', (new UserSettings(new Logger('test')))->find('555')['personal_memory_in_calls']);
         $this->assertSame([], $this->logs->getRecords());
     }
 
@@ -55,8 +55,8 @@ final class UserSettingsTest extends TestCase
         date_default_timezone_set('Pacific/Kiritimati');
 
         try {
-            $this->settings->save('555', ['personal_memory_in_calls' => UserSettings::AFTER_SHARE]);
             $this->settings->save('555', ['personal_memory_in_calls' => UserSettings::WHEN_ASKED]);
+            $this->settings->save('555', ['personal_memory_in_calls' => UserSettings::AFTER_SHARE]);
         } finally {
             date_default_timezone_set($timezone);
         }

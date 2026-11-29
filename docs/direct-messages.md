@@ -72,7 +72,7 @@ The memory is updated when a conversation pauses. Ten minutes after your last me
 - `/memory` shows you what the bot remembers about you, and lists the groups you have a memory with (see [Memory in calls](memory.md#memory-in-calls)). `/share` lets the bot use it in a call for everyone there, until the call ends (see [Sharing your personal memory with a call](memory.md#sharing-your-personal-memory-with-a-call)).
 - `/forget` deletes it, together with what you said since its last update. The messages themselves stay in the DM, where the last 20 are still sent to Claude with your next message.
 
-- `/privacy` shows your privacy settings, and `/privacy personal_memory_in_calls:only after /share` keeps your personal memory out of calls with other people, unless you share it (see [Keeping your personal memory out of calls with others](memory.md#keeping-your-personal-memory-out-of-calls-with-others)).
+- `/privacy` shows your privacy settings, and `/privacy personal_memory_in_calls:when I ask` lets your personal memory into calls with other people (by default it stays out, unless you share it; see [Keeping your personal memory out of calls with others](memory.md#keeping-your-personal-memory-out-of-calls-with-others)).
 
 `/memory`, `/forget` and `/privacy` work in DMs and in servers, and only you see their replies.
 

@@ -21,7 +21,7 @@ use Throwable;
  */
 final class UserSettings
 {
-    /** Personal memory is used in a call when its owner asks, as in direct messages. */
+    /** Personal memory is used in a call whenever its owner asks, as in direct messages: a choice, not the default. */
     public const string WHEN_ASKED = 'when_asked';
 
     /** Personal memory is only used in a call with other people once its owner has used /share in it. */
@@ -31,7 +31,7 @@ final class UserSettings
     public const array PERSONAL_MEMORY_IN_CALLS = [self::WHEN_ASKED, self::AFTER_SHARE];
 
     /** The settings of a person who chose nothing. */
-    public const array DEFAULTS = ['personal_memory_in_calls' => self::WHEN_ASKED];
+    public const array DEFAULTS = ['personal_memory_in_calls' => self::AFTER_SHARE];
 
     private bool $tableExists = false;
 

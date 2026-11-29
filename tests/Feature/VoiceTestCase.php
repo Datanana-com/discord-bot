@@ -8,6 +8,7 @@ use App\Analytics\Usage;
 use App\Assistant\LookupSlots;
 use App\Assistant\Memory;
 use App\Console\Link;
+use App\Settings\UserSettings;
 use App\Voice\VoiceSession;
 use Discord\Builders\MessageBuilder;
 use Discord\Discord;
@@ -360,6 +361,18 @@ abstract class VoiceTestCase extends TestCase
                 return isset($this->names[$id]) ? (object) ['displayname' => $this->names[$id], 'bot' => isset($this->bots[$id]) ? true : null] : null;
             }
         };
+    }
+
+    /**
+     * These people chose to have their personal memory used whenever they ask, which is not the default.
+     */
+    protected function usesMemoryWhenAsked(string ...$userIds): void
+    {
+        $settings = new UserSettings($this->discord->getLogger());
+
+        foreach ($userIds as $userId) {
+            $settings->save($userId, ['personal_memory_in_calls' => UserSettings::WHEN_ASKED]);
+        }
     }
 
     /**
