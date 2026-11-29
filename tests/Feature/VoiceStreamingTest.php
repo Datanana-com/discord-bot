@@ -108,7 +108,7 @@ final class VoiceStreamingTest extends VoiceTestCase
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->speak($vc, ssrc: 1, userId: '555', seconds: 1.0);
-        $this->waitUntil(fn () => is_file("{$session->directory}/claude-4.ogg"), 'the last sentence to be synthesized');
+        $this->waitUntilTheFirstSentenceIsSpokenAndTheOthersAreReady($session);
 
         $this->assertCount(1, $this->played, 'The first sentence is still being spoken.');
 
@@ -397,7 +397,7 @@ final class VoiceStreamingTest extends VoiceTestCase
 
         // The call stops while the first sentence is spoken, with the other two ready to be.
         $this->speak($vc, ssrc: 1, userId: '555', seconds: 1.0);
-        $this->waitUntil(fn () => is_file("{$session->directory}/claude-4.ogg"), 'the last sentence to be synthesized');
+        $this->waitUntilTheFirstSentenceIsSpokenAndTheOthersAreReady($session);
         await($session->stop());
 
         $this->assertCount(1, $this->played);
