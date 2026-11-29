@@ -1031,7 +1031,7 @@ final class VoiceLookupTest extends VoiceTestCase
         $this->runFor(0.4);
         $this->assertTrue(posix_kill($pid, 0), 'It is still being looked up.');
         $this->assertSame([], $this->logged('Stopped looking something up'));
-        $this->assertSame(['followMeetings'], array_values(array_diff(get_class_methods(VoiceStateUpdate::class), get_class_methods(EventAbstract::class))), 'Nothing the event does stops lookups.');
+        $this->assertSame(['followMeetings', 'followCallParticipants'], array_values(array_diff(get_class_methods(VoiceStateUpdate::class), get_class_methods(EventAbstract::class))), 'Nothing the event does stops lookups.');
         $this->leaves('666');
 
         $this->finishLookups($session);

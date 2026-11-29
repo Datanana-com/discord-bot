@@ -49,6 +49,22 @@ final class Participants
     }
 
     /**
+     * Takes someone off a call's list, when they opted out.
+     *
+     * @throws RuntimeException When the list can't be written.
+     */
+    public static function remove(string $directory, string $userId): void
+    {
+        $known = self::read($directory);
+
+        if ($known === null || ! in_array($userId, $known, true)) {
+            return;
+        }
+
+        self::start($directory, array_values(array_diff($known, [$userId])));
+    }
+
+    /**
      * Who was in a call, or null when it has no list.
      *
      * @return list<string>|null

@@ -101,6 +101,23 @@ final class ParticipantsTest extends TestCase
         Participants::add($this->directory, '666');
     }
 
+    public function testTakesSomeoneOffTheList(): void
+    {
+        Participants::start($this->directory, ['555', '666']);
+
+        Participants::remove($this->directory, '666');
+        Participants::remove($this->directory, '777');
+
+        $this->assertSame(['555'], Participants::read($this->directory));
+    }
+
+    public function testTakingSomeoneOffACallWithoutAListDoesNotGiveItOne(): void
+    {
+        Participants::remove($this->directory, '555');
+
+        $this->assertNull(Participants::read($this->directory));
+    }
+
     public function testIgnoresBlankLines(): void
     {
         file_put_contents("{$this->directory}/participants.txt", "\n555\r\n\n666\n");

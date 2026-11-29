@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Privacy\OptOuts;
 use App\Voice\Participants;
 use App\Voice\VoiceSession;
 
@@ -73,6 +74,48 @@ final class VoiceParticipantsTest extends VoiceTestCase
         $this->speak($vc, 2, '666', 1.0);
 
         $this->assertSame(['555', '666'], Participants::read($session->directory));
+    }
+
+    public function testSomeoneWhoOptedOutIsNotOnTheList(): void
+    {
+        (new OptOuts())->add('666');
+        $this->inCall('555', '666');
+        $channel = $this->voiceChannel();
+        $session = VoiceSession::start($this->voiceClient($channel), $channel, $this->discord);
+
+        VoiceSession::sawInChannel(self::GUILD_ID, '200', '666', false);
+
+        // Nothing of them is kept, not even that they were there.
+        $this->assertSame(['555'], Participants::read($session->directory));
+    }
+
+    public function testSomeoneWhoOptsOutDuringTheCallIsTakenOffTheList(): void
+    {
+        $this->inCall('555', '666');
+        $channel = $this->voiceChannel();
+        $session = VoiceSession::start($this->voiceClient($channel), $channel, $this->discord);
+
+        VoiceSession::optOut('666');
+
+        $this->assertSame(['555'], Participants::read($session->directory));
+    }
+
+    public function testKeepsOptingOutWhenTheListCannotBeWritten(): void
+    {
+        if (posix_geteuid() === 0) {
+            $this->markTestSkipped('root writes any file.');
+        }
+
+        $this->inCall('555', '666');
+        $channel = $this->voiceChannel();
+        $session = VoiceSession::start($this->voiceClient($channel), $channel, $this->discord);
+        chmod("{$session->directory}/participants.txt", 0444);
+
+        VoiceSession::optOut('666');
+
+        $this->assertCount(1, $this->logged('Could not remove someone from who was in the call: Could not save who was in the call.'));
+
+        chmod("{$session->directory}/participants.txt", 0644);
     }
 
     public function testKeepsRecordingWhenSomeoneCannotBeAdded(): void

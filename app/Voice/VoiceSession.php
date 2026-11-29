@@ -494,8 +494,21 @@ final class VoiceSession
         return $people;
     }
 
+    private function forgetParticipant(string $userId): void
+    {
+        try {
+            Participants::remove($this->directory, $userId);
+        } catch (Throwable $e) {
+            $this->log('warning', 'Could not remove someone from who was in the call: ' . $e->getMessage());
+        }
+    }
+
     private function addParticipant(string $userId): void
     {
+        if (isset($this->optedOut[$userId])) {
+            return;
+        }
+
         try {
             Participants::add($this->directory, $userId);
         } catch (Throwable $e) {
@@ -615,7 +628,11 @@ final class VoiceSession
         );
         mkdir($directory, 0755, true);
         // Who is in the channel now, before anything is recorded: /recall only answers a person from the calls they were in.
-        Participants::start($directory, self::peopleIn($vc->channel, (string) $discord->id));
+        // Not whoever opted out: nothing of them is kept.
+        Participants::start($directory, array_values(array_filter(
+            self::peopleIn($vc->channel, (string) $discord->id),
+            fn (string $id) => ! isset($optedOut[$id]),
+        )));
         $wakeWord = $settings['wake_word'] ?? self::defaultWakeWord();
 
         $session = new self(
@@ -675,6 +692,8 @@ final class VoiceSession
     {
         foreach (self::$unfinished as $session) {
             $session->optedOut[$userId] = true;
+            // Nothing of them is kept, not even that they were in the call.
+            $session->forgetParticipant($userId);
             // What they say next is nobody's question, whatever they said before.
             unset($session->called[$userId]);
             // Their memory is no longer used for anyone, whatever they agreed to before.

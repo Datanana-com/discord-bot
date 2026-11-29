@@ -380,7 +380,7 @@ final class ApplicationTest extends TestCase
             'privacy' => ['Shows or changes your privacy settings, such as when the bot may use your personal memory in calls.', Command::CHAT_INPUT],
             'recall' => ["Asks Claude a question about this server's saved calls.", Command::CHAT_INPUT],
             'record' => ['Records your voice channel and lets everyone in it talk to Claude.', Command::CHAT_INPUT],
-            'settings' => ["Shows or changes this server's wake word, language, voice and Claude model.", Command::CHAT_INPUT],
+            'settings' => ["Shows or changes this server's wake word, language, voice, Claude model and who can record.", Command::CHAT_INPUT],
             'share' => ['Lets the bot use your personal memory for everyone in the call it is recording.', Command::CHAT_INPUT],
             'stats' => ['Shows how this server has used the bot.', Command::CHAT_INPUT],
             'stop' => ['Stops recording and leaves the voice channel.', Command::CHAT_INPUT],
@@ -489,7 +489,7 @@ final class ApplicationTest extends TestCase
         // /settings takes options, and is only shown to members with Manage Server (1 << 5).
         $settings = $commands->payloads['settings'];
         $this->assertSame(
-            ['wake_word' => Option::STRING, 'language' => Option::STRING, 'voice' => Option::STRING, 'model' => Option::STRING, 'reset' => Option::BOOLEAN],
+            ['wake_word' => Option::STRING, 'language' => Option::STRING, 'voice' => Option::STRING, 'model' => Option::STRING, 'record_role' => Option::ROLE, 'record_anyone' => Option::BOOLEAN, 'reset' => Option::BOOLEAN],
             array_column($settings['options'], 'type', 'name'),
         );
         $this->assertSame(
