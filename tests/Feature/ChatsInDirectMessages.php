@@ -99,7 +99,7 @@ trait ChatsInDirectMessages
      * @param object|null $attachment The message's attachment. A message with one is a voice message, as Discord sends them.
      * @param string|null $id The message's ID, to have Discord deliver the same message twice.
      */
-    protected function write(string $content, string $userId = '555', string $name = 'Alice', bool $bot = false, ?string $guildId = null, ?object $attachment = null, ?string $id = null): void
+    protected function write(string $content, string $userId = '555', string $name = 'Alice', bool $bot = false, ?string $guildId = null, ?object $attachment = null, ?string $id = null, ?string $webhookId = null): void
     {
         $author = (object) ['id' => $userId, 'displayname' => $name, 'bot' => $bot];
         $channel = $this->dm($userId);
@@ -115,6 +115,7 @@ trait ChatsInDirectMessages
             'content' => $content,
             'author' => $author,
             'guild_id' => $guildId,
+            'webhook_id' => $webhookId,
             'channel' => $channel,
             'channel_id' => "dm-{$userId}",
             'flags' => $attachment === null ? 0 : Message::FLAG_IS_VOICE_MESSAGE,

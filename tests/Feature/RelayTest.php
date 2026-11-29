@@ -493,6 +493,7 @@ final class RelayTest extends VoiceTestCase
         $this->write(self::SAID, bot: true);
         // What is said in a server is not a DM.
         $this->write(self::SAID, guildId: self::GUILD_ID);
+        $this->write(self::SAID, webhookId: '1234');
         delay(0.3);
 
         $this->assertSame([], $this->relayed());
@@ -652,6 +653,45 @@ final class RelayTest extends VoiceTestCase
 
         $this->assertSame(['Open: tracker PR 9.'], $this->sent, 'Not posted again.');
         $this->assertSame([7, 7], array_map(fn ($request) => json_decode($request['body'], true)['id'], $this->calls('/hmac/relays/ack')));
+    }
+
+    public function testPostsEachAnswerInTheDmOfThePersonWhoAskedIt(): void
+    {
+        $link = $this->connect();
+        $this->pending = [
+            $this->answered(['id' => 7, 'author_id' => '555', 'reply' => 'For five.']),
+            $this->answered(['id' => 8, 'discord_message_id' => '1100000000000000002', 'author_id' => '777', 'reply' => 'For seven.']),
+        ];
+
+        await($link->relay->deliver());
+
+        $this->assertSame(['sent 555', 'sent 777'], $this->events);
+        $this->assertSame(['For five.'], array_column($this->dms['555'], 'content'));
+        $this->assertSame(['For seven.'], array_column($this->dms['777'], 'content'));
+    }
+
+    public function testACorruptStateFileIsReplacedAndTheAnswerStillGoesOutOnce(): void
+    {
+        mkdir(dirname($this->stateFile), 0700, true);
+        file_put_contents($this->stateFile, '{"cursor": "x", "posted": [');
+        $link = $this->connect();
+        $this->pending = [$this->answered()];
+        $this->ackAnswer = [500, ['code' => 'internal']];
+
+        await($link->relay->deliver());
+        await($link->relay->deliver());
+
+        $this->assertSame(['Open: tracker PR 9.'], $this->sent, 'Only what the console lists is posted, and once.');
+        $this->assertSame([7], json_decode(file_get_contents($this->stateFile), true)['posted'], 'The state file is whole again.');
+    }
+
+    public function testOnlyNewMessagesAreHandledNeverAnEditedOne(): void
+    {
+        // Discord's message update event is not handled at all: an edit never reaches the relay.
+        $events = array_map(fn (string $file) => basename($file, '.php'), glob(__DIR__ . '/../../app/Events/*.php') ?: []);
+        sort($events);
+
+        $this->assertSame(['MessageCreate', 'VoiceStateUpdate'], $events);
     }
 
     public function testDeliversAnAnswerThatWaitedForTheBotToStart(): void
