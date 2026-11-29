@@ -730,6 +730,21 @@ abstract class VoiceTestCase extends TestCase
     }
 
     /**
+     * Waits until the first sentence of an answer of three is handed to the player, and the two after it are encoded.
+     *
+     * Not only for the last one's file: the sentences are encoded side by side, and the end of each ffmpeg is noticed
+     * on its own (react/child-process looks every 0.1 s when its pipes were closed a moment before it ended), so the
+     * last can be whole before the first is, and then nothing is being spoken yet.
+     */
+    protected function waitUntilTheFirstSentenceIsSpokenAndTheOthersAreReady(VoiceSession $session): void
+    {
+        $this->waitUntil(
+            fn () => $this->played !== [] && is_file("{$session->directory}/claude-3.ogg") && is_file("{$session->directory}/claude-4.ogg"),
+            'the first sentence to be spoken and the other two to be synthesized',
+        );
+    }
+
+    /**
      * A promise that resolves after a while, or right away when that is no time at all.
      */
     protected function after(float $seconds): PromiseInterface
