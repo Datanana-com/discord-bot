@@ -53,6 +53,9 @@ trait ChatsInDirectMessages
     /** When set, the DM's messages are only there once this resolves, for the lookup that gets the last 100. */
     protected ?Deferred $lookupHistoryHeld = null;
 
+    /** How many messages were written: each gets an ID of its own. */
+    protected int $messageCount = 0;
+
     /** @var array<string, Channel> */
     private array $dmChannels = [];
 
@@ -99,7 +102,9 @@ trait ChatsInDirectMessages
         }
 
         $message = static::getStubBuilder(Message::class)->disableOriginalConstructor()->onlyMethods(['__get', '__isset'])->getStub();
+        $id = (string) (1100000000000000000 + ++$this->messageCount);
         $attributes = fn (string $attribute) => match ($attribute) {
+            'id' => $id,
             'content' => $content,
             'author' => $author,
             'guild_id' => $guildId,

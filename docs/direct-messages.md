@@ -38,6 +38,12 @@ From then on it is a message like one you typed: the same prompt, memory, order 
 - When a voice message can't be transcribed, the bot says so, and logs why. The logs never include what was said: a voice message is logged as `Transcribed a voice message`, with the `user`, its length in `seconds`, how long it took in `ms` and the `characters` it came to.
 - Voice messages in servers are not read, and the bot doesn't answer with voice messages.
 
+## Direct messages in the console
+
+With `BOT_CONSOLE_URL` and `BOT_CONSOLE_KEY_FILE` set (see [Configuration](configuration.md)), the bot tells the bot console about each DM, so that private messages show in its history. It never sends what was said or answered: one event per message with the message's and the author's Discord IDs, whether it was a voice message, the length of what was said, how it went (`answered`, `failed`, `not-heard`, `refused` or `ignored`), a fixed reason for the ones that weren't answered (`claude error`, `answer not sent`, `nothing heard`, `voice message too long`, `voice message not transcribed`, `no text in message`), the answer's length and how long it took. A message without text that isn't a voice message is still not answered, but is reported as `ignored`. Messages from bots and in servers aren't reported.
+
+It is signed with an HMAC and sent without waiting for it: a console that is down, slow (3 seconds at most) or answers with an error never changes how the bot answers, it only logs a warning.
+
 ## Personal memory
 
 **The memory** is a markdown note that Claude writes about each person, at `MEMORY_PATH/<user id>.md`. It holds what helps Claude help that person later: their projects, plans, decisions, preferences, open questions and the people they mention. Claude is told to leave out passwords, tokens and other secrets. The note stays under 4,000 characters, so it fits in every prompt: when it's full, Claude keeps what's most useful.
