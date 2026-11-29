@@ -47,6 +47,14 @@ final class MeetCooldown
     }
 
     /**
+     * Gives a meeting back, when it could not start: the person has not met.
+     */
+    public static function release(string $guildId, string $userId): void
+    {
+        unset(self::$started["{$guildId}:{$userId}"]);
+    }
+
+    /**
      * Forgets every meeting, and what tells the time: for tests.
      *
      * @param (Closure(): float)|null $clock What tells the time instead of the machine, in seconds.

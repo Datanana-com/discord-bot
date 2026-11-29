@@ -46,6 +46,17 @@ final class MeetCooldownTest extends TestCase
         $this->assertSame(600, MeetCooldown::take('100', '555'));
     }
 
+    public function testAMeetingThatDidNotStartIsGivenBack(): void
+    {
+        MeetCooldown::take('100', '555');
+        MeetCooldown::take('100', '666');
+
+        MeetCooldown::release('100', '555');
+
+        $this->assertSame(0, MeetCooldown::take('100', '555'));
+        $this->assertSame(600, MeetCooldown::take('100', '666'), 'Only theirs.');
+    }
+
     public function testResetForgetsEverybody(): void
     {
         MeetCooldown::take('100', '555');

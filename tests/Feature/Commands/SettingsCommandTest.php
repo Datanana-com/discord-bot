@@ -528,11 +528,23 @@ Wake word: `claude`, `cloud`, `claud` (default)
         $this->assertNull($this->store->find(self::GUILD_ID)['record_role']);
     }
 
-    public function testResetAlsoLetsEveryoneRecordAgain(): void
+    public function testResetKeepsTheRoleThatMayRecord(): void
+    {
+        $this->settings(['record_role' => '4000000000000000001', 'language' => 'pt']);
+
+        $this->settings(['reset' => true]);
+
+        // Only record_anyone opens /record and /meet to everyone: a reset to fix a wake word must not.
+        $settings = $this->store->find(self::GUILD_ID);
+        $this->assertSame('4000000000000000001', $settings['record_role']);
+        $this->assertNull($settings['language']);
+    }
+
+    public function testResetWithRecordAnyoneLetsEveryoneRecordAgain(): void
     {
         $this->settings(['record_role' => '4000000000000000001']);
 
-        $this->settings(['reset' => true]);
+        $this->settings(['reset' => true, 'record_anyone' => true]);
 
         $this->assertNull($this->store->find(self::GUILD_ID)['record_role']);
     }

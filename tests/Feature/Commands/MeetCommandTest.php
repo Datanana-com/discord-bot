@@ -630,6 +630,7 @@ final class MeetCommandTest extends CommandTestCase
 
         $this->assertSame([self::MEETING], $this->channels->deleted);
         $this->assertSame(['Could not join the voice channel: Voice client closed.'], $this->updates);
+        $this->assertSame(0, MeetCooldown::take(self::GUILD_ID, '555'), 'The bot could not join: it does not count.');
     }
 
     public function testKeepsTheChannelUntilEveryoneLeftWhenTheRecordingIsStopped(): void
@@ -792,6 +793,7 @@ final class MeetCommandTest extends CommandTestCase
         $this->assertSame(['Could not make the meeting\'s channel: Maximum number of server channels reached (500)'], $this->updates);
         $this->assertSame([], $this->joins);
         $this->assertSame(['Could not make the meeting\'s channel: Maximum number of server channels reached (500)'], $this->loggedProblems());
+        $this->assertSame(0, MeetCooldown::take(self::GUILD_ID, '555'), 'No meeting was made: it does not count.');
     }
 
     public function testRefusesWhileTheBotIsStillJoiningAnotherCall(): void

@@ -51,7 +51,8 @@ final class GuildSettings
     }
 
     /**
-     * The settings a call in the server starts with: the .env defaults when they can't be read.
+     * The settings a call in the server starts with: the .env defaults when they can't be read. Then no role limits
+     * /record and /meet either: settings never stop a call.
      *
      * @return array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string}
      */

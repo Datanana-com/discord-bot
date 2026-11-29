@@ -150,7 +150,8 @@ final class SettingsCommand extends CommandAbstract implements SuggestsOptions
             $values['wake_word'] = strcasecmp($spellings, 'none') === 0 ? '' : $spellings;
         }
 
-        $settings = [...($reset ? GuildSettings::DEFAULTS : $current), ...$values];
+        // The role that limits /record and /meet is kept by a reset: only record_anyone opens them up again.
+        $settings = [...($reset ? [...GuildSettings::DEFAULTS, 'record_role' => $current['record_role']] : $current), ...$values];
 
         if ($anyone) {
             $settings['record_role'] = null;
