@@ -22,6 +22,12 @@ abstract class CommandTestCase extends VoiceTestCase
 
     protected bool $acknowledged = false;
 
+    /** The interaction's own ID, as Discord gives every one. */
+    protected const string INTERACTION_ID = '9000000000000000001';
+
+    /** The ID of the channel the command was used in, when a test says so. */
+    protected ?string $interactionChannelId = null;
+
     /** @var list<string> Edits of the deferred response. */
     protected array $updates = [];
 
@@ -53,6 +59,8 @@ abstract class CommandTestCase extends VoiceTestCase
             'user' => (object) ['id' => $userId],
             'guild_id' => $guildId,
             'channel' => $channel,
+            'id' => self::INTERACTION_ID,
+            'channel_id' => $this->interactionChannelId,
             // Discord leaves out the options when none were filled in.
             'data' => $users === [] && $choices === [] ? null : (object) ['options' => [
                 ...array_map(

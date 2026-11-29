@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Events;
 
 use App\Assistant\DirectChat;
+use App\Assistant\Relay;
 use App\Assistant\VoiceMessage;
 use App\Console\DmEvents;
+use App\Console\Link;
 use App\EventAbstract;
 use Discord\Discord;
 use Discord\Parts\Channel\Message;
@@ -16,6 +18,9 @@ final class MessageCreate extends EventAbstract
     /**
      * Has Claude answer direct messages, including voice messages. Nothing happens for messages in servers.
      *
+     * The direct messages of someone the bot console lets relay are handed to the Assistant instead, unless
+     * they start with "chat:".
+     *
      * @param Message $message Message event object
      * @param Discord $discord Discord class
      *
@@ -23,8 +28,8 @@ final class MessageCreate extends EventAbstract
      */
     public function answerDirectMessage(Message $message, Discord $discord)
     {
-        // Bots are never answered, which includes this bot's own messages.
-        if ($message->guild_id !== null || $message->author === null || $message->author->bot) {
+        // Bots are never answered, which includes this bot's own messages. Neither are webhooks.
+        if ($message->guild_id !== null || $message->author === null || $message->author->bot || $message->webhook_id !== null) {
             return;
         }
 
@@ -33,6 +38,20 @@ final class MessageCreate extends EventAbstract
         if ($message->content === '' && ! VoiceMessage::isOne($message)) {
             DmEvents::fromEnv(fn (string $level, string $text) => $discord->getLogger()->log($level, $text, ['user' => (string) $message->author->id]))
                 ->report(DirectChat::event($message, false, 0, 'ignored', 'no text in message'));
+
+            return;
+        }
+
+        $relay = Link::for($discord)?->relay;
+
+        if ($relay !== null && $relay->wants((string) $message->author->id)) {
+            $chat = Relay::chatText($message);
+
+            if ($chat === null) {
+                $relay->handle($message);
+            } else {
+                DirectChat::receive($message, $discord, $chat);
+            }
 
             return;
         }

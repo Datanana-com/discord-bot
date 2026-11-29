@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Console;
+
+use Closure;
+use Throwable;
+
+/**
+ * What the bot keeps of its dealings with the console across a restart: how far it read the requests' status
+ * changes, and which relays it already posted but could not acknowledge yet, so that an answer is posted once.
+ *
+ * Only numbers: no text of any message. It is a small JSON file, replaced whole (private to the bot's user).
+ */
+final class State
+{
+    /** @var array{cursor: int|null, posted: list<int>}|null */
+    private ?array $data = null;
+
+    /**
+     * @param string $file Where it is kept, or empty to keep it in memory only.
+     * @param Closure(string, string): void $log
+     */
+    public function __construct(private readonly string $file, private readonly Closure $log)
+    {
+    }
+
+    /**
+     * @param Closure(string, string): void $log
+     */
+    public static function fromEnv(Closure $log): self
+    {
+        return new self((string) env('BOT_CONSOLE_STATE_FILE', 'databases/console-state.json'), $log);
+    }
+
+    /**
+     * The last status change that was handled, or null when none was: the bot starts from now.
+     */
+    public function cursor(): ?int
+    {
+        return $this->load()['cursor'];
+    }
+
+    public function setCursor(int $cursor): void
+    {
+        $this->load();
+        $this->data['cursor'] = $cursor;
+        $this->save();
+    }
+
+    /**
+     * Whether the relay's answer was already posted in Discord.
+     */
+    public function posted(int $relay): bool
+    {
+        return in_array($relay, $this->load()['posted'], true);
+    }
+
+    public function markPosted(int $relay): void
+    {
+        if (! $this->posted($relay)) {
+            $this->data['posted'][] = $relay;
+            $this->save();
+        }
+    }
+
+    /**
+     * The console knows the relay is delivered: it is not remembered any longer.
+     */
+    public function forgetPosted(int $relay): void
+    {
+        $this->load();
+        $this->data['posted'] = array_values(array_diff($this->data['posted'], [$relay]));
+        $this->save();
+    }
+
+    /**
+     * @return array{cursor: int|null, posted: list<int>}
+     */
+    private function load(): array
+    {
+        if ($this->data !== null) {
+            return $this->data;
+        }
+
+        $this->data = ['cursor' => null, 'posted' => []];
+        $json = $this->file === '' ? false : @file_get_contents($this->file);
+        $decoded = $json === false ? null : json_decode($json, true);
+
+        if (is_array($decoded)) {
+            $cursor = $decoded['cursor'] ?? null;
+            $this->data = [
+                'cursor' => is_int($cursor) ? $cursor : null,
+                'posted' => array_values(array_filter($decoded['posted'] ?? [], is_int(...))),
+            ];
+        }
+
+        return $this->data;
+    }
+
+    private function save(): void
+    {
+        if ($this->file === '') {
+            return;
+        }
+
+        try {
+            $directory = dirname($this->file);
+
+            if (! is_dir($directory) && ! @mkdir($directory, 0700, true) && ! is_dir($directory)) {
+                throw new \RuntimeException('its folder could not be created');
+            }
+
+            $temporary = $this->file . '.tmp';
+
+            if (@file_put_contents($temporary, json_encode($this->data, JSON_THROW_ON_ERROR)) === false || ! @chmod($temporary, 0600) || ! @rename($temporary, $this->file)) {
+                throw new \RuntimeException('it could not be written');
+            }
+        } catch (Throwable $e) {
+            ($this->log)('warning', 'Could not save the console state: ' . $e->getMessage());
+        }
+    }
+}

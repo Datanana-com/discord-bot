@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Console;
+
+use Closure;
+use React\Promise\PromiseInterface;
+
+use function React\Promise\resolve;
+
+/**
+ * The console's allowlist and switches, as the bot last got them (polled), so that a DM is routed at once.
+ *
+ * It is only a faster answer: the console checks the allowlist, the scope, `dm_relay`, `paused` and the caps
+ * itself on every write, and wins. A poll that fails keeps the last copy that worked. Before the first copy
+ * arrives nobody is known, so every DM is a chat like it was before the console existed.
+ */
+final class Settings
+{
+    private ?int $version = null;
+
+    private bool $relayOn = false;
+
+    /** @var array<string, array{role: string, scopes: list<string>}> */
+    private array $allowlist = [];
+
+    private bool $fetching = false;
+
+    /**
+     * @param Closure(string, string): void $log
+     */
+    public function __construct(private readonly Client $client, private readonly Closure $log)
+    {
+    }
+
+    /**
+     * Whether the person may relay their DMs: role sky, scope relay, and the relay switched on.
+     */
+    public function relays(string $userId): bool
+    {
+        $entry = $this->allowlist[$userId] ?? null;
+
+        return $this->relayOn && $entry !== null && $entry['role'] === 'sky' && in_array('relay', $entry['scopes'], true);
+    }
+
+    /**
+     * Whether an answer for this person's relay may still be posted: they are still on the allowlist with role sky
+     * and the scope relay. Not `dm_relay`: an answer already earned is delivered though the relay was switched off.
+     * Before the first copy of the settings arrives nobody is on the list, so nothing is posted.
+     */
+    public function mayReceive(string $userId): bool
+    {
+        $entry = $this->allowlist[$userId] ?? null;
+
+        return $entry !== null && $entry['role'] === 'sky' && in_array('relay', $entry['scopes'], true);
+    }
+
+    /**
+     * Whether the person may add to-dos. Unknown until the first copy arrives.
+     */
+    public function todos(string $userId): bool
+    {
+        return in_array('todo', $this->allowlist[$userId]['scopes'] ?? [], true);
+    }
+
+    /**
+     * Fetches the settings. One fetch at a time; it never rejects.
+     *
+     * @return PromiseInterface<null>
+     */
+    public function refresh(): PromiseInterface
+    {
+        if ($this->fetching) {
+            return resolve(null);
+        }
+
+        $this->fetching = true;
+
+        return $this->client->get('/hmac/config' . ($this->version === null ? '' : "?since={$this->version}"))
+            ->then(function (array $answer) {
+                if ($answer['status'] === 304) {
+                    return;
+                }
+
+                if ($answer['status'] !== 200) {
+                    ($this->log)('warning', "Could not get the console's settings: HTTP status {$answer['status']}");
+
+                    return;
+                }
+
+                $this->take($answer['body']);
+            })
+            // An unreachable console is logged once by the client, when it goes down.
+            ->catch(fn (ConsoleUnreachableException $e) => null)
+            ->finally(function () {
+                $this->fetching = false;
+            });
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function take(array $body): void
+    {
+        // An answer without a version is not the console's settings: the copy it has stays.
+        if (! is_int($body['version'] ?? null)) {
+            ($this->log)('warning', "Could not get the console's settings: the answer is not settings.");
+
+            return;
+        }
+
+        $allowlist = [];
+
+        foreach ((array) ($body['allowlist'] ?? []) as $entry) {
+            if (is_array($entry) && is_string($entry['discord_id'] ?? null)) {
+                $allowlist[$entry['discord_id']] = [
+                    'role' => (string) ($entry['role'] ?? ''),
+                    'scopes' => array_values(array_filter((array) ($entry['scopes'] ?? []), is_string(...))),
+                ];
+            }
+        }
+
+        $this->allowlist = $allowlist;
+        $this->relayOn = ($body['config']['dm_relay'] ?? false) === true;
+        $this->version = $body['version'];
+    }
+}

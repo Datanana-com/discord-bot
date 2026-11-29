@@ -143,8 +143,10 @@ final class DirectChat
 
     /**
      * Answers a direct message, after the ones the person sent before it.
+     *
+     * @param string|null $text What it says, when that isn't all of its content: "chat:" is not part of the question.
      */
-    public static function receive(Message $message, Discord $discord): void
+    public static function receive(Message $message, Discord $discord, ?string $text = null): void
     {
         $userId = (string) $message->author->id;
         $chat = self::$chats[$userId] ??= self::start($userId, $discord);
@@ -161,12 +163,12 @@ final class DirectChat
             $slot = 'voice-' . ++$chat->voiceMessages;
             $chat->unremembered[$slot] = null;
         } else {
-            $chat->unremembered[] = Lookups::personLine($message->author->displayname, $message->content);
+            $chat->unremembered[] = Lookups::personLine($message->author->displayname, $text ?? $message->content);
         }
 
         $chat->waitForPause();
         // answer() never rejects, so one failure doesn't hold up the messages after it.
-        $chat->queue = $chat->queue->then(fn () => $chat->answer($message, $receivedAt, $forgotten, $slot));
+        $chat->queue = $chat->queue->then(fn () => $chat->answer($message, $receivedAt, $forgotten, $slot, $text));
     }
 
     /**
@@ -194,8 +196,9 @@ final class DirectChat
      * @param int $forgotten How often the person had asked to be forgotten when the message arrived.
      * @param string|null $slot The key of a voice message in $unremembered, or null for a message that was typed.
      *                          A voice message is transcribed first.
+     * @param string|null $text What a typed message says when that isn't all of its content, as after "chat:".
      */
-    private function answer(Message $message, float $receivedAt, int $forgotten, ?string $slot): PromiseInterface
+    private function answer(Message $message, float $receivedAt, int $forgotten, ?string $slot, ?string $text = null): PromiseInterface
     {
         $channel = $message->channel;
         $voice = $slot !== null;
@@ -204,7 +207,7 @@ final class DirectChat
         $this->showTyping($channel);
         $typing = $this->discord->getLoop()->addPeriodicTimer(self::TYPING_INTERVAL, fn () => $this->showTyping($channel));
 
-        return ($voice ? $this->listen($message, $forgotten, $slot) : resolve($message->content))
+        return ($voice ? $this->listen($message, $forgotten, $slot) : resolve($text ?? $message->content))
             ->then(function (?string $text) use ($message, $channel, $receivedAt, $forgotten, $voice) {
                 // The person was already told why the voice message was not listened to.
                 if ($text === null) {

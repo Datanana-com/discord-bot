@@ -4,7 +4,7 @@
 
 | Variable | Default | |
 |---|---|---|
-| `BOT_SLASH_COMMANDS` | | Must be set for `/record`, `/stop`, `/stats`, `/settings`, `/recall`, `/optout`, `/optin`, `/meet`, `/memory`, `/forget`, `/share`, `/unshare` and `/privacy` to be registered. |
+| `BOT_SLASH_COMMANDS` | | Must be set for `/record`, `/stop`, `/stats`, `/settings`, `/recall`, `/optout`, `/optin`, `/meet`, `/memory`, `/forget`, `/share`, `/unshare` and `/privacy` and `/todo` to be registered. |
 | `BOT_REMOVE_OLD_COMMANDS` | | Set it to `true` to remove, when the bot starts, the global commands Discord has for the application and the bot has no class for. Only has an effect when `BOT_SLASH_COMMANDS` is set. Off by default: the bot then only names them in a warning. See [Slash commands](development.md#slash-commands). |
 | `RECORDINGS_PATH` | `recordings` | Where recordings, transcripts and summaries are saved. `/recall` answers from them. |
 | `RECORDINGS_RETENTION_DAYS` | | Calls older than this many days are deleted, with their recordings, transcript and summary. A whole number, 1 or more. Leave it empty to keep everything. |
@@ -33,7 +33,8 @@
 | `STATS_DATABASE` | `databases/stats.sqlite` | SQLite database for the usage statistics, each server's settings, each person's privacy settings, and who opted out of being recorded. It is created on the first start. |
 | `MEMORY_PATH` | `memories` | Where the bot keeps what it remembers about each person, one file per person, and in its `groups` folder what it remembers about each group of people it has calls with. |
 | `BOT_CONSOLE_URL` | | The bot console's address, e.g. `http://127.0.0.1:4780`. When set, the bot tells it about every DM it handles, so that the console's history shows them: see [Direct messages in the console](direct-messages.md#direct-messages-in-the-console). Empty or unset: nothing is reported. |
-| `BOT_CONSOLE_KEY_FILE` | | Path to a file that holds the key (as plain text, read as it is, without its trailing newline) the bot signs those reports with. Read when the first report is made. Without it, or when it can't be read, nothing is reported and the log says so once. |
+| `BOT_CONSOLE_STATE_FILE` | `databases/console-state.json` | Where the bot keeps, as numbers only, how far it read the console's status changes of `/todo` requests and which relay answers it already posted but could not acknowledge, so that an answer is posted once, also across a restart. Created with mode 0600. See [Relay to the Assistant](direct-messages.md#relay-to-the-assistant). |
+| `BOT_CONSOLE_KEY_FILE` | | Path to a file that holds the key (as plain text, read as it is, without its trailing newline) the bot signs those reports with. Read when the bot starts; keep the file private (mode 0600: the bot does not check it). Without it, or when it can't be read, nothing is reported and the log says so once. |
 
 `VOICE_WAKE_WORD`, `WHISPER_LANGUAGE`, `PIPER_MODEL` and `CLAUDE_MODEL` are the defaults for every server the bot is in. Each server can change its own with `/settings`.
 

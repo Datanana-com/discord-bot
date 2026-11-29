@@ -36,6 +36,7 @@ They are registered when `BOT_SLASH_COMMANDS` is set.
 | `/forget` | Deletes what the bot remembers about you. `/forget with:@Spartan` deletes a group's memory. |
 | `/share`, `/unshare` | Lets the bot use your personal memory for everyone in the call, until the call ends, or takes it back. |
 | `/privacy` | Shows or changes when the bot may use your personal memory in calls with other people. |
+| `/todo text:<text> repo:<repo>` | Adds a request to the to-do list of the bot console. Only people the console allows can; for everyone else it says it is not available. See [Relay to the Assistant](docs/direct-messages.md#relay-to-the-assistant). |
 
 `/optout`, `/optin`, `/memory`, `/forget`, `/privacy` and `/unshare` also work in a direct message with the bot.
 

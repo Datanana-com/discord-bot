@@ -21,9 +21,9 @@ final class VoiceTranscriptLinesTest extends VoiceTestCase
      *
      * @param array<string, string> $names
      */
-    protected function userNames(array $names = ['555' => 'Claude', '666' => 'Looked up for Alice'] + self::BOTS): object
+    protected function userNames(array $names = ['555' => 'Claude', '666' => 'Looked up for Alice'] + self::BOTS, ?\Closure $fetch = null): object
     {
-        return parent::userNames($names);
+        return parent::userNames($names, $fetch);
     }
 
     public function testNoOneCanPassForTheBotOrForWhatWasLookedUpByTheirName(): void

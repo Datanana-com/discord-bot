@@ -53,6 +53,12 @@ trait ChatsInDirectMessages
     /** When set, the DM's messages are only there once this resolves, for the lookup that gets the last 100. */
     protected ?Deferred $lookupHistoryHeld = null;
 
+    /** @var list<array<string, mixed>|null> What each message sent in a DM replies to: Discord's message reference, if it is a reply. */
+    protected array $sentReferences = [];
+
+    /** @var list<list<array{0: string, 1: string}>> The files attached to each message sent in a DM: their name and content. */
+    protected array $sentFiles = [];
+
     /** How many messages were written: each gets an ID of its own. */
     protected int $messageCount = 0;
 
@@ -91,8 +97,9 @@ trait ChatsInDirectMessages
      *
      * @param string|null $guildId The server the message was sent in, or null for a direct message.
      * @param object|null $attachment The message's attachment. A message with one is a voice message, as Discord sends them.
+     * @param string|null $id The message's ID, to have Discord deliver the same message twice.
      */
-    protected function write(string $content, string $userId = '555', string $name = 'Alice', bool $bot = false, ?string $guildId = null, ?object $attachment = null): void
+    protected function write(string $content, string $userId = '555', string $name = 'Alice', bool $bot = false, ?string $guildId = null, ?object $attachment = null, ?string $id = null, ?string $webhookId = null): void
     {
         $author = (object) ['id' => $userId, 'displayname' => $name, 'bot' => $bot];
         $channel = $this->dm($userId);
@@ -102,13 +109,15 @@ trait ChatsInDirectMessages
         }
 
         $message = static::getStubBuilder(Message::class)->disableOriginalConstructor()->onlyMethods(['__get', '__isset'])->getStub();
-        $id = (string) (1100000000000000000 + ++$this->messageCount);
+        $id ??= (string) (1100000000000000000 + ++$this->messageCount);
         $attributes = fn (string $attribute) => match ($attribute) {
             'id' => $id,
             'content' => $content,
             'author' => $author,
             'guild_id' => $guildId,
+            'webhook_id' => $webhookId,
             'channel' => $channel,
+            'channel_id' => "dm-{$userId}",
             'flags' => $attachment === null ? 0 : Message::FLAG_IS_VOICE_MESSAGE,
             'attachments' => $attachment === null ? [] : [$attachment],
             default => null,
@@ -175,12 +184,33 @@ trait ChatsInDirectMessages
             $this->events[] = "sent {$userId}";
             $this->sent[] = $message->getContent();
             $this->sentFlags[] = $message->getFlags();
+            $this->sentReferences[] = $message->jsonSerialize()['message_reference'] ?? null;
+            $this->sentFiles[] = $message->getFiles();
             $this->dms[$userId][] = (object) ['content' => $message->getContent(), 'author' => (object) ['id' => '999', 'displayname' => 'Bot', 'bot' => true]];
 
             return $this->sendError === null ? $this->sending ?? resolve(null) : reject($this->sendError);
         });
 
         return $this->dmChannels[$userId] = $channel;
+    }
+
+    /**
+     * Fetching a user from Discord, as the bot does to open their DM channel.
+     */
+    protected function fetchUser(string $id): PromiseInterface
+    {
+        $channel = $this->dm($id);
+
+        return resolve(new class ($channel) {
+            public function __construct(private readonly Channel $channel)
+            {
+            }
+
+            public function getPrivateChannel(): PromiseInterface
+            {
+                return resolve($this->channel);
+            }
+        });
     }
 
     /**

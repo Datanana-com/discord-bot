@@ -239,11 +239,12 @@ final class ApplicationTest extends TestCase
             'share' => ['Lets the bot use your personal memory for everyone in the call it is recording.', Command::CHAT_INPUT],
             'stats' => ['Shows how this server has used the bot.', Command::CHAT_INPUT],
             'stop' => ['Stops recording and leaves the voice channel.', Command::CHAT_INPUT],
+            'todo' => ['Adds a request to the to-do list. Only some people can.', Command::CHAT_INPUT],
             'unshare' => ['Takes your personal memory back from the call it was shared with.', Command::CHAT_INPUT],
         ], $commands->saved);
-        $this->assertContains('Global commands found: ForgetCommand, MeetCommand, MemoryCommand, OptinCommand, OptoutCommand, PrivacyCommand, RecallCommand, RecordCommand, SettingsCommand, ShareCommand, StatsCommand, StopCommand, UnshareCommand', $this->logged());
+        $this->assertContains('Global commands found: ForgetCommand, MeetCommand, MemoryCommand, OptinCommand, OptoutCommand, PrivacyCommand, RecallCommand, RecordCommand, SettingsCommand, ShareCommand, StatsCommand, StopCommand, TodoCommand, UnshareCommand', $this->logged());
         $this->assertContains('Command record has been saved.', $this->logged());
-        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'unshare'], array_keys($commands->listeners));
+        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'todo', 'unshare'], array_keys($commands->listeners));
     }
 
     public function testHandsACommandsInteractionsToItsClassAndLogsThem(): void
@@ -303,7 +304,7 @@ final class ApplicationTest extends TestCase
         $app->prepareCommandClasses();
 
         $this->assertContains('Guild specific commands found: PingCommand', $this->logged());
-        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'unshare'], array_keys($commands->saved));
+        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'todo', 'unshare'], array_keys($commands->saved));
     }
 
     public function testDoesNotSaveCommandsDiscordAlreadyHas(): void
@@ -315,10 +316,10 @@ final class ApplicationTest extends TestCase
 
         $app->prepareCommandClasses();
 
-        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'settings', 'share', 'stats', 'unshare'], array_keys($commands->saved));
+        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'settings', 'share', 'stats', 'todo', 'unshare'], array_keys($commands->saved));
         $this->assertContains('Command record already exists.', $this->logged());
         $this->assertContains('Command stop already exists.', $this->logged());
-        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'unshare'], array_keys($commands->listeners), 'Existing commands are still handled.');
+        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'todo', 'unshare'], array_keys($commands->listeners), 'Existing commands are still handled.');
     }
 
     public function testSavesCommandsThatChanged(): void
@@ -485,7 +486,7 @@ final class ApplicationTest extends TestCase
 
         $this->assertSame([], $commands->saved);
         $this->assertContains('Could not fetch the registered commands: Discord API unavailable', $this->logged());
-        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'unshare'], array_keys($commands->listeners), 'Commands Discord already has keep working.');
+        $this->assertSame(['forget', 'meet', 'memory', 'optin', 'optout', 'privacy', 'recall', 'record', 'settings', 'share', 'stats', 'stop', 'todo', 'unshare'], array_keys($commands->listeners), 'Commands Discord already has keep working.');
     }
 
     public function testLogsCommandsThatCannotBeSaved(): void
