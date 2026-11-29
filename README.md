@@ -236,7 +236,7 @@ Set these in `.env`. The notes and measurements behind each one are in [docs/con
 | `CLAUDE_LOOKUP_MODEL` | `sonnet` | The model that looks things up in the background. |
 | `CLAUDE_LOOKUP_ADVISOR` | `opus` | The model it must consult for a hard task. Leave it empty for no advisor. |
 | `CLAUDE_LOOKUP_AT_ONCE` | `2` | How many tasks are looked up at once, in all calls and chats together. |
-| `DM_MESSAGES_PER_MINUTE`, `DM_MESSAGES_PER_DAY`, `DM_VOICE_MESSAGES_PER_DAY`, `DM_AT_ONCE` | `12`, `400`, `60`, `8` | Limits on direct messages: per person per minute, per person per day, voice messages per person per day, and how many are answered at once in all chats. |
+| `DM_MESSAGES_PER_MINUTE`, `DM_MESSAGES_PER_DAY`, `DM_VOICE_MESSAGES_PER_DAY`, `DM_AT_ONCE` | `12`, `400`, `60`, `16` | Limits on direct messages: per person per minute, per person per day, voice messages per person per day, and how many are waiting or answered at once in all chats. |
 | `PIPER_BINARY` | `piper` | Path to Piper. |
 | `KOKORO_BINARY` | `kokoro/kokoro`, once `kokoro/install.sh` has run | Path to [Kokoro](docs/voice-calls.md#speaking-with-kokoro), which speaks calls when it is installed. Empty: Piper only. |
 | `KOKORO_VOICE` | `af_heart` | Kokoro's voice for a server that hasn't chosen one with `/settings voice:`. |

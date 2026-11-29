@@ -25,7 +25,7 @@ Claude answers a DM at once too, without tools. A question that needs current or
 
 ## Limits
 
-Each person may send 12 direct messages a minute and 400 a day, of which 60 a day may be voice messages, and at most 8 messages are answered at once in all chats. A message over a limit is not answered and starts nothing (no download, no Claude); the person is told so, at most once a minute. The numbers are `DM_MESSAGES_PER_MINUTE`, `DM_MESSAGES_PER_DAY`, `DM_VOICE_MESSAGES_PER_DAY` and `DM_AT_ONCE` in [configuration](configuration.md). A chat with nothing left to do, quiet for an hour, is dropped from memory (not from disk): the next message starts it again.
+Each person may send 12 direct messages a minute and 400 a day, of which 60 a day may be voice messages, and one person can have 3 messages waiting at once, and at most 16 are waiting or answered at once in all chats. A message over a limit is not answered and starts nothing (no download, no Claude); the person is told so, at most once a minute. The numbers are `DM_MESSAGES_PER_MINUTE`, `DM_MESSAGES_PER_DAY`, `DM_VOICE_MESSAGES_PER_DAY` and `DM_AT_ONCE` in [configuration](configuration.md). A chat with nothing left to do, quiet for an hour, is dropped from memory (not from disk): the next message starts it again.
 
 ## Voice messages in direct messages
 

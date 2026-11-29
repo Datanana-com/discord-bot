@@ -6,8 +6,10 @@ namespace Tests\Feature;
 
 use App\Assistant\DirectChat;
 use App\Assistant\DirectLimits;
+use Discord\Parts\Channel\Message;
 use ReflectionProperty;
 use Tests\Fixtures\FakeCdn;
+use TypeError;
 
 final class DirectLimitsTest extends VoiceTestCase
 {
@@ -124,6 +126,86 @@ final class DirectLimitsTest extends VoiceTestCase
         $this->setProcessEnv(['FAKE_CLAUDE_DELAY' => '0']);
         $this->chat('Hi again, it is Bob.');
         $this->assertSame([DirectLimits::REFUSED, self::ANSWER, self::ANSWER], $this->sent);
+    }
+
+    public function testOnePersonDoesNotFillTheRoomOfEveryone(): void
+    {
+        $this->setEnv(['DM_MESSAGES_PER_MINUTE' => '100']);
+        $this->setProcessEnv(['FAKE_CLAUDE_DELAY' => '0.4']);
+
+        foreach (range(1, DirectLimits::PER_PERSON + 1) as $i) {
+            $this->write("Message {$i}.");
+        }
+
+        $this->assertSame([DirectLimits::REFUSED], $this->sent, 'The fourth is turned down at once.');
+        $this->assertSame('busy-self', $this->logged('Refused a DM')[0]['limit']);
+
+        // Someone else is still answered, though Alice has three waiting.
+        $this->setProcessEnv(['FAKE_CLAUDE_DELAY' => '0']);
+        $this->write('Hi, it is Bob.', userId: '666', name: 'Bob');
+        $this->waitUntil(fn () => count($this->sent) >= 2, 'Bob to be answered');
+        $this->assertSame([], array_slice($this->logged('Refused a DM'), 1));
+    }
+
+    public function testGivesTheRoomBackWhenAnAnswerFails(): void
+    {
+        $this->setEnv(['DM_AT_ONCE' => '1']);
+        $this->setProcessEnv(['FAKE_CLAUDE_EXIT' => '1']);
+        $this->write('Hi, it is Alice.');
+        $this->waitUntil(fn () => $this->loggedProblems() !== [], 'the answer to fail');
+
+        // The failed answer did not keep its place.
+        $this->setProcessEnv(['FAKE_CLAUDE_EXIT' => '0']);
+        $this->waitUntil(function () {
+            $this->write('Hi, it is Bob.', userId: '666', name: 'Bob');
+
+            return in_array(self::ANSWER, $this->sent, true);
+        }, 'room for Bob');
+        $this->assertSame([], array_filter($this->logged('Refused a DM'), fn (array $c) => $c['limit'] !== 'busy'));
+    }
+
+    public function testGivesTheRoomBackWhenAChatCannotBeStarted(): void
+    {
+        $this->setEnv(['DM_AT_ONCE' => '1']);
+
+        // A message with no text at all: what the chat does with it fails before it is queued.
+        $message = static::getStubBuilder(Message::class)->disableOriginalConstructor()->onlyMethods(['__get', '__isset'])->getStub();
+        $attributes = fn (string $name) => $name === 'author' ? (object) ['id' => '555', 'displayname' => 'Alice', 'bot' => false] : null;
+        $message->method('__get')->willReturnCallback($attributes);
+        $message->method('__isset')->willReturnCallback(fn (string $name) => $attributes($name) !== null);
+
+        try {
+            DirectChat::receive($message, $this->discord);
+            $this->fail('The message should not have been taken.');
+        } catch (TypeError) {
+            $this->addToAssertionCount(1);
+        }
+
+        $this->chat('Hi, it is Alice.');
+        $this->assertSame([self::ANSWER], $this->sent);
+        $this->assertSame([], $this->logged('Refused a DM'));
+    }
+
+    public function testAFailureInAnAnswerDoesNotStopTheNextOne(): void
+    {
+        $this->setEnv(['DM_AT_ONCE' => '1']);
+
+        // A message that can't be answered at all: it has no channel to answer in.
+        $message = static::getStubBuilder(Message::class)->disableOriginalConstructor()->onlyMethods(['__get', '__isset'])->getStub();
+        $attributes = fn (string $name) => match ($name) {
+            'author' => (object) ['id' => '555', 'displayname' => 'Alice', 'bot' => false],
+            'content' => 'Hi.',
+            default => null,
+        };
+        $message->method('__get')->willReturnCallback($attributes);
+        $message->method('__isset')->willReturnCallback(fn (string $name) => $attributes($name) !== null);
+        DirectChat::receive($message, $this->discord);
+        $this->waitUntil(fn () => $this->logged('Could not handle a DM') !== [], 'the failure to be logged');
+
+        // It is logged without anything of the message, and the one after it is answered, with room for it.
+        $this->assertSame(['TypeError'], array_column($this->logged('Could not handle a DM'), 'class'));
+        $this->chat('Hi, it is Alice.');
+        $this->assertSame([self::ANSWER], $this->sent);
     }
 
     public function testIgnoresLimitsThatAreNotWholeNumbers(): void

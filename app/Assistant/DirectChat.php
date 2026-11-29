@@ -177,31 +177,43 @@ final class DirectChat
             return;
         }
 
-        $chat = self::$chats[$userId] ??= self::start($userId, $discord);
-        $chat->lastMessageAt = $now;
-        $chat->pending++;
+        $queued = false;
 
-        // Taken now: a message still waiting for its answer when the person uses /forget is forgotten too.
-        $forgotten = $chat->forgotten;
+        try {
+            $chat = self::$chats[$userId] ??= self::start($userId, $discord);
+            $chat->lastMessageAt = $now;
 
-        // What a voice message says is only known once it is transcribed, in its turn:
-        // until then it only holds its place among what was said.
-        $slot = null;
+            // Taken now: a message still waiting for its answer when the person uses /forget is forgotten too.
+            $forgotten = $chat->forgotten;
 
-        if ($voice) {
-            $slot = 'voice-' . ++$chat->voiceMessages;
-            $chat->unremembered[$slot] = null;
-        } else {
-            $chat->unremembered[] = Lookups::personLine($message->author->displayname, $text ?? $message->content);
+            // What a voice message says is only known once it is transcribed, in its turn:
+            // until then it only holds its place among what was said.
+            $slot = null;
+
+            if ($voice) {
+                $slot = 'voice-' . ++$chat->voiceMessages;
+                $chat->unremembered[$slot] = null;
+            } else {
+                $chat->unremembered[] = Lookups::personLine($message->author->displayname, $text ?? $message->content);
+            }
+
+            $chat->waitForPause();
+            $chat->pending++;
+            $queued = true;
+        } finally {
+            // Whatever failed before the message was queued would leave its place taken for good.
+            if (! $queued) {
+                DirectLimits::done($userId);
+            }
         }
 
-        $chat->waitForPause();
-        // answer() never rejects, so one failure doesn't hold up the messages after it.
+        // Neither step can reject the queue: one failure must not hold up the messages after it.
         $chat->queue = $chat->queue
             ->then(fn () => $chat->answer($message, $receivedAt, $forgotten, $slot, $text))
-            ->finally(function () use ($chat) {
+            ->catch(fn (Throwable $e) => $discord->getLogger()->log('error', 'Could not handle a DM', ['user' => $userId, 'class' => $e::class]))
+            ->finally(function () use ($chat, $userId) {
                 $chat->pending--;
-                DirectLimits::done();
+                DirectLimits::done($userId);
             });
     }
 
@@ -214,12 +226,14 @@ final class DirectChat
     {
         $userId = (string) $message->author->id;
         $discord->getLogger()->log('info', 'Refused a DM', ['user' => $userId, 'limit' => $limit]);
-        DmEvents::fromEnv(fn (string $level, string $text) => $discord->getLogger()->log($level, $text, ['user' => $userId]))
-            ->report(self::event($message, $voice, 0, 'refused', 'limit reached'));
 
+        // Told, and reported to the console, once a minute: a flood of messages is not what either gets.
         if (! DirectLimits::mayTell($userId, $now)) {
             return;
         }
+
+        DmEvents::fromEnv(fn (string $level, string $text) => $discord->getLogger()->log($level, $text, ['user' => $userId]))
+            ->report(self::event($message, $voice, 0, 'refused', 'limit reached'));
 
         $message->channel->sendMessage(MessageBuilder::new()->setContent(DirectLimits::REFUSED)->setAllowedMentions(['parse' => []]))
             ->catch(fn (Throwable $e) => $discord->getLogger()->log('warning', 'Could not send a DM: ' . $e->getMessage(), ['user' => $userId]));

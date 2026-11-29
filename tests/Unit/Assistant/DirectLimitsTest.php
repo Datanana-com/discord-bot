@@ -54,16 +54,32 @@ final class DirectLimitsTest extends TestCase
         $this->assertNull(DirectLimits::admit('2', false, 0.0));
         $this->assertSame('busy', DirectLimits::admit('3', false, 0.0));
 
-        DirectLimits::done();
+        DirectLimits::done('1');
         $this->assertNull(DirectLimits::admit('3', false, 0.0));
 
         // More answers done than started never makes room for more than the limit.
-        DirectLimits::done();
-        DirectLimits::done();
-        DirectLimits::done();
+        foreach (['1', '1', '2', '3', '3'] as $userId) {
+            DirectLimits::done($userId);
+        }
+
         $this->assertNull(DirectLimits::admit('4', false, 0.0));
         $this->assertNull(DirectLimits::admit('5', false, 0.0));
         $this->assertSame('busy', DirectLimits::admit('6', false, 0.0));
+    }
+
+    public function testOnePersonCannotFillTheRoomOfEveryone(): void
+    {
+        $_ENV['DM_MESSAGES_PER_MINUTE'] = '100';
+
+        foreach (range(1, DirectLimits::PER_PERSON) as $i) {
+            $this->assertNull(DirectLimits::admit('1', false, 0.0));
+        }
+
+        $this->assertSame('busy-self', DirectLimits::admit('1', false, 0.0));
+        $this->assertNull(DirectLimits::admit('2', false, 0.0), 'Someone else still has room.');
+
+        DirectLimits::done('1');
+        $this->assertNull(DirectLimits::admit('1', false, 0.0));
     }
 
     public function testCountsADayFromTheFirstMessageOfIt(): void

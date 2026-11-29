@@ -25,7 +25,10 @@ final class DirectLimits
     public const int VOICE_PER_DAY = 60;
 
     /** Messages being answered at once in all chats together, unless DM_AT_ONCE says otherwise. */
-    public const int AT_ONCE = 8;
+    public const int AT_ONCE = 16;
+
+    /** Messages of one person that are waiting or being answered at once: their chat answers one at a time, so more would only fill the room of everyone else. */
+    public const int PER_PERSON = 3;
 
     /** Seconds a person's rate is counted over. */
     public const int WINDOW = 60;
@@ -45,8 +48,11 @@ final class DirectLimits
     /** @var array<string, float> When each person was last told a limit was reached: they are told once per window. */
     private static array $told = [];
 
-    /** How many messages are being answered, in all chats. */
+    /** How many messages are waiting or being answered, in all chats. */
     private static int $inFlight = 0;
+
+    /** @var array<string, int> How many of them are each person's, by user ID. */
+    private static array $mine = [];
 
     /** Seconds {@see now()} is ahead of the clock. Only tests move it, to get past a window or a day without waiting. */
     private static float $ahead = 0.0;
@@ -72,10 +78,14 @@ final class DirectLimits
      *
      * @param float $now The time of the message, in seconds.
      *
-     * @return string|null Which limit was reached ('rate', 'day', 'voice-day' or 'busy'), or null when the message may be answered.
+     * @return string|null Which limit was reached ('rate', 'day', 'voice-day', 'busy' or 'busy-self'), or null when the message may be answered.
      */
     public static function admit(string $userId, bool $voice, float $now): ?string
     {
+        if ((self::$mine[$userId] ?? 0) >= self::PER_PERSON) {
+            return 'busy-self';
+        }
+
         if (self::$inFlight >= self::limit('DM_AT_ONCE', self::AT_ONCE)) {
             return 'busy';
         }
@@ -106,6 +116,7 @@ final class DirectLimits
         self::$recent[$userId] = $recent;
         self::$days[$userId] = [$start, $messages + 1, $voices + ($voice ? 1 : 0)];
         self::$inFlight++;
+        self::$mine[$userId] = (self::$mine[$userId] ?? 0) + 1;
 
         return null;
     }
@@ -113,9 +124,14 @@ final class DirectLimits
     /**
      * A message that was admitted has been answered, or given up.
      */
-    public static function done(): void
+    public static function done(string $userId): void
     {
         self::$inFlight = max(0, self::$inFlight - 1);
+        self::$mine[$userId] = max(0, (self::$mine[$userId] ?? 0) - 1);
+
+        if (self::$mine[$userId] === 0) {
+            unset(self::$mine[$userId]);
+        }
     }
 
     /**
@@ -166,6 +182,7 @@ final class DirectLimits
         self::$days = [];
         self::$told = [];
         self::$inFlight = 0;
+        self::$mine = [];
         self::$ahead = 0.0;
     }
 
