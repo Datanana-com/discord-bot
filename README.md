@@ -26,7 +26,7 @@ They are registered when `BOT_SLASH_COMMANDS` is set.
 | Command | What it does |
 |---|---|
 | `/record` | Joins your voice channel, records it, and lets everyone in it talk to Claude. |
-| `/stop` | Finishes the recordings and leaves the channel. The summary follows. |
+| `/stop` | Finishes the recordings and leaves the channel. The summary follows. Only whoever is in the call, or has the Manage Server permission, can use it. |
 | `/meet person:@Spartan` | Makes a private voice channel for you and up to four people, and records it like `/record`. |
 | `/recall question:<text>` | Asks Claude about the server's saved calls. Only you see the answer. |
 | `/settings` | Shows or changes the server's wake word, language, voice and Claude model. Needs **Manage Server**. |
@@ -219,6 +219,7 @@ Set these in `.env`. The notes and measurements behind each one are in [docs/con
 | `BOT_REMOVE_OLD_COMMANDS` | | Set it to `true` to remove, when the bot starts, the global commands Discord has for the application and the bot has no class for. Otherwise they are only named in a warning. |
 | `RECORDINGS_PATH` | `recordings` | Where recordings, transcripts and summaries are saved. |
 | `RECORDINGS_RETENTION_DAYS` | | Calls older than this many days are deleted. Leave it empty to keep everything. |
+| `ALLOWED_GUILDS` | | The servers (IDs, separated by commas or spaces) the bot works in; it leaves the others. Empty: every server. |
 | `VOICE_WAKE_WORD` | `claude, claud` | Claude only answers what mentions it. List the spellings whisper writes for your voice, separated by commas: `claude, cloud, claud`. With `cloud` in the list, the bot also answers when people talk about the cloud, which is why the default has `claud` and not `cloud`. Leave it empty to answer everything. |
 | `VOICE_STOP_PHRASE` | `stop <wake word>` | Stops what the bot is saying, whoever says it. A sentence with it is never answered. |
 | `VOICE_LEAVE_PHRASE` | `disconnect <wake word>` | What ends the call when anyone in it says it. |

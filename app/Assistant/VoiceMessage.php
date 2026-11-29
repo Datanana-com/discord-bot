@@ -111,14 +111,8 @@ final readonly class VoiceMessage
      */
     private static function isOgg(string $file): bool
     {
-        $handle = @fopen($file, 'rb');
-
-        if ($handle === false) {
-            return false;
-        }
-
-        $start = fread($handle, 4);
-        fclose($handle);
+        // Nothing is read when the file can't be: false is not an Ogg stream either.
+        $start = @file_get_contents($file, false, null, 0, 4);
 
         return $start === 'OggS';
     }

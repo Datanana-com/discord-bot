@@ -43,11 +43,14 @@ abstract class CommandTestCase extends VoiceTestCase
      * @param array<string, string> $nicknames What the server calls its members, by ID, when it isn't their name.
      * @param Part|null   $channel The channel or thread it was used in, when DiscordPHP knows it.
      * @param array<string, string> $choices   The text options it was given, as the options /privacy takes: the option's name and its value.
+     * @param object|null $permissions The member's permissions, as flags: manage_guild and administrator.
      */
-    protected function interaction(?Channel $voiceChannel, ?string $guildId = self::GUILD_ID, string $userId = '555', array $users = [], array $nicknames = [], ?Part $channel = null, array $choices = []): Interaction
+    protected function interaction(?Channel $voiceChannel, ?string $guildId = self::GUILD_ID, string $userId = '555', array $users = [], array $nicknames = [], ?Part $channel = null, array $choices = [], ?object $permissions = null): Interaction
     {
-        $member = static::getStubBuilder(Member::class)->disableOriginalConstructor()->onlyMethods(['getVoiceChannel'])->getStub();
+        $member = static::getStubBuilder(Member::class)->disableOriginalConstructor()->onlyMethods(['getVoiceChannel', '__get'])->getStub();
         $member->method('getVoiceChannel')->willReturn($voiceChannel);
+        // What Discord sends with the command: what the member may do in the server.
+        $member->method('__get')->willReturnCallback(fn (string $name) => $name === 'permissions' ? $permissions : null);
 
         $interaction = static::getStubBuilder(Interaction::class)
             ->disableOriginalConstructor()
