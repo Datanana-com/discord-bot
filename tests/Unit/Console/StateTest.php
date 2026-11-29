@@ -49,8 +49,12 @@ final class StateTest extends TestCase
         $state->markPosted(7);
         $state->markPosted(9);
         $state->forgetPosted(9);
+        $state->markNoticePosted(3);
+        $state->markNoticePosted(3);
+        $state->markNoticePosted(4);
+        $state->forgetNoticePosted(4);
 
-        $this->assertSame('{"cursor":41,"posted":[7]}', file_get_contents($file));
+        $this->assertSame('{"cursor":41,"posted":[7],"notices":[3]}', file_get_contents($file));
         $this->assertSame(0o600, fileperms($file) & 0o777);
         $this->assertFileDoesNotExist("{$file}.tmp");
 
@@ -59,7 +63,29 @@ final class StateTest extends TestCase
         $this->assertSame(41, $again->cursor());
         $this->assertTrue($again->posted(7));
         $this->assertFalse($again->posted(9));
+        $this->assertTrue($again->noticePosted(3));
+        $this->assertFalse($again->noticePosted(4));
+        $this->assertFalse($again->noticePosted(7), 'Notices and relays are numbered apart.');
+        $this->assertFalse($again->posted(3));
         $this->assertSame([], $this->logged);
+    }
+
+    public function testRemembersTheLastTwoHundredNoticesAndReadsAFileFromBeforeNotices(): void
+    {
+        mkdir($this->directory);
+        file_put_contents("{$this->directory}/old.json", '{"cursor":5,"posted":[7]}');
+        $old = $this->state("{$this->directory}/old.json");
+        $this->assertFalse($old->noticePosted(7));
+
+        $state = $this->state("{$this->directory}/many.json");
+
+        foreach (range(1, 205) as $number) {
+            $state->markNoticePosted($number);
+        }
+
+        $this->assertFalse($state->noticePosted(5));
+        $this->assertTrue($state->noticePosted(6));
+        $this->assertTrue($state->noticePosted(205));
     }
 
     public function testReadsWhatIsUsableOfAFileSomeoneBroke(): void

@@ -64,6 +64,17 @@ With the console set up (`BOT_CONSOLE_URL`, `BOT_CONSOLE_KEY_FILE`: see [Configu
 
 `/todo text: repo:` (`repo` is optional: banana-game, datanana-api, datanana-fe, discord-bot, ops or tracker) asks the console to note a request, for someone with the scope `todo`. It answers `Added R-n. Not started: an agent picks it up by hand.`, or that it is over today's limit and waits for tomorrow, or a fixed refusal (`Not available.` for anyone who may not; the same when there is no console). The bot never changes a request: every 60 seconds it asks the console what changed and says it where the request was asked (the channel, or a DM when the bot does not know it): needs clarification, is being worked on, waiting on Sky (without a link), done, rejected or failed, with the full pull request URL when there is one. When the channel cannot be posted in, the person's DM is used; when that fails too, that change is given up on (logged by its number) and the others go on. It starts from the changes there are when it first asks: older ones are not announced.
 
+### Notices from the Assistant
+
+An agent that needs the owner can ask the console for one short notice, and the bot sends it in a DM. Every 30 seconds it asks the console what is ready, sends each as `Notice from the Assistant: <text>`, then the link the console gave, then `This is only a notice. Nothing you write back to it approves anything.`, and tells the console it did. What the console allows (how many a day, how far apart, no sending at night, none while it is paused) is the console's to decide: the bot sends what it lists. What the bot itself holds to, whatever the console says:
+
+- **One recipient.** The notice names nobody. It goes to the one person on the console's allowlist with role `sky` and the scope `relay`, as last fetched. When there is none or more than one, nothing is sent, nothing is acknowledged (the console keeps it) and the log says so once for each notice.
+- **A DM and nothing else.** No channel post, no reply to a message, no mention is parsed from the text, and the console's fields other than the text, the number and the link are not read.
+- **One link at most**, an `https://` page of the console ending in `#poke-<number>`; a notice with any other link, no link, no text or more than 400 characters is not sent (logged as `The console listed a notice that cannot be posted.`).
+- **It asks for nothing.** A reply to a notice is an ordinary DM: answered by the relay's own rules, which are unchanged, and never an approval of anything.
+- **At least once, repeated at most once.** The notice's number goes into `BOT_CONSOLE_STATE_FILE` right after the DM is sent and before the console is told. A bot that stops between those two steps sends it once more after the restart, and no more; a notice that could not be sent is tried again at the next poll. A repeated notice was preferred to a lost one.
+- A console from before notices (it answers 403, 404 or 501) means "no notices": nothing is logged.
+
 ## Personal memory
 
 **The memory** is a markdown note that Claude writes about each person, at `MEMORY_PATH/<user id>.md`. It holds what helps Claude help that person later: their projects, plans, decisions, preferences, open questions and the people they mention. Claude is told to leave out passwords, tokens and other secrets. The note stays under 4,000 characters, so it fits in every prompt: when it's full, Claude keeps what's most useful.
