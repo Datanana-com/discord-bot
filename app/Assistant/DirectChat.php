@@ -84,6 +84,12 @@ final class DirectChat
         always a message of its own.
         PROMPT;
 
+    /** Seconds a chat that has nothing left to do is kept after its last message, before it is dropped. */
+    private const float IDLE = 3600.0;
+
+    /** Seconds after which a chat is dropped even though what was said in it could not be remembered. */
+    private const float IDLE_UNREMEMBERED = 86400.0;
+
     /** What the person is told when a voice message has no speech in it. */
     private const string NOT_HEARD = "I couldn't hear anything in that voice message.";
 
@@ -103,6 +109,12 @@ final class DirectChat
 
     /** How many voice messages the chat got, to give each one its own key in $unremembered. */
     private int $voiceMessages = 0;
+
+    /** How many of the person's messages are waiting for their answer or being answered. */
+    private int $pending = 0;
+
+    /** When the person's last message arrived. */
+    private float $lastMessageAt = 0.0;
 
     /** Runs out when the conversation pauses. */
     private ?TimerInterface $pause = null;
@@ -149,26 +161,97 @@ final class DirectChat
     public static function receive(Message $message, Discord $discord, ?string $text = null): void
     {
         $userId = (string) $message->author->id;
-        $chat = self::$chats[$userId] ??= self::start($userId, $discord);
         $receivedAt = microtime(true);
+        $voice = VoiceMessage::isOne($message);
 
-        // Taken now: a message still waiting for its answer when the person uses /forget is forgotten too.
-        $forgotten = $chat->forgotten;
+        $now = DirectLimits::now();
+        DirectLimits::forgetIdle($now);
+        self::dropIdle($now);
 
-        // What a voice message says is only known once it is transcribed, in its turn:
-        // until then it only holds its place among what was said.
-        $slot = null;
+        // A message over a limit is refused before anything is started for it: no chat, no download, no Claude.
+        $limit = DirectLimits::admit($userId, $voice, $now);
 
-        if (VoiceMessage::isOne($message)) {
-            $slot = 'voice-' . ++$chat->voiceMessages;
-            $chat->unremembered[$slot] = null;
-        } else {
-            $chat->unremembered[] = Lookups::personLine($message->author->displayname, $text ?? $message->content);
+        if ($limit !== null) {
+            self::refuse($message, $discord, $voice, $limit, $now);
+
+            return;
         }
 
-        $chat->waitForPause();
-        // answer() never rejects, so one failure doesn't hold up the messages after it.
-        $chat->queue = $chat->queue->then(fn () => $chat->answer($message, $receivedAt, $forgotten, $slot, $text));
+        $queued = false;
+
+        try {
+            $chat = self::$chats[$userId] ??= self::start($userId, $discord);
+            $chat->lastMessageAt = $now;
+
+            // Taken now: a message still waiting for its answer when the person uses /forget is forgotten too.
+            $forgotten = $chat->forgotten;
+
+            // What a voice message says is only known once it is transcribed, in its turn:
+            // until then it only holds its place among what was said.
+            $slot = null;
+
+            if ($voice) {
+                $slot = 'voice-' . ++$chat->voiceMessages;
+                $chat->unremembered[$slot] = null;
+            } else {
+                $chat->unremembered[] = Lookups::personLine($message->author->displayname, $text ?? $message->content);
+            }
+
+            $chat->waitForPause();
+            $chat->pending++;
+            $queued = true;
+        } finally {
+            // Whatever failed before the message was queued would leave its place taken for good.
+            if (! $queued) {
+                DirectLimits::done($userId);
+            }
+        }
+
+        // Neither step can reject the queue: one failure must not hold up the messages after it.
+        $chat->queue = $chat->queue
+            ->then(fn () => $chat->answer($message, $receivedAt, $forgotten, $slot, $text))
+            ->catch(fn (Throwable $e) => $discord->getLogger()->log('error', 'Could not handle a DM', ['user' => $userId, 'class' => $e::class]))
+            ->finally(function () use ($chat, $userId) {
+                $chat->pending--;
+                DirectLimits::done($userId);
+            });
+    }
+
+    /**
+     * Turns a message down because a limit is reached, and says so to the person at most once a minute.
+     *
+     * @param string $limit Which limit: see {@see DirectLimits::admit()}.
+     */
+    private static function refuse(Message $message, Discord $discord, bool $voice, string $limit, float $now): void
+    {
+        $userId = (string) $message->author->id;
+        $discord->getLogger()->log('info', 'Refused a DM', ['user' => $userId, 'limit' => $limit]);
+
+        // Told, and reported to the console, once a minute: a flood of messages is not what either gets.
+        if (! DirectLimits::mayTell($userId, $now)) {
+            return;
+        }
+
+        DmEvents::fromEnv(fn (string $level, string $text) => $discord->getLogger()->log($level, $text, ['user' => $userId]))
+            ->report(self::event($message, $voice, 0, 'refused', 'limit reached'));
+
+        $message->channel->sendMessage(MessageBuilder::new()->setContent(DirectLimits::REFUSED)->setAllowedMentions(['parse' => []]))
+            ->catch(fn (Throwable $e) => $discord->getLogger()->log('warning', 'Could not send a DM: ' . $e->getMessage(), ['user' => $userId]));
+    }
+
+    /**
+     * Drops the chats of people who have been quiet for a while and have nothing left to finish,
+     * so that the bot does not keep one for everyone who ever wrote to it.
+     */
+    private static function dropIdle(float $now): void
+    {
+        foreach (self::$chats as $userId => $chat) {
+            $quiet = $now - $chat->lastMessageAt;
+
+            if ($chat->pending === 0 && $chat->pause === null && $chat->lookingUp === [] && $quiet >= ($chat->unremembered === [] ? self::IDLE : self::IDLE_UNREMEMBERED)) {
+                unset(self::$chats[$userId]);
+            }
+        }
     }
 
     /**

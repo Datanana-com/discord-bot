@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Assistant\DirectChat;
+use App\Assistant\DirectLimits;
 use App\Events\MessageCreate;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Channel\Channel;
@@ -90,6 +91,7 @@ trait ChatsInDirectMessages
     protected function endDirectMessages(): void
     {
         (new ReflectionProperty(DirectChat::class, 'chats'))->setValue(null, []);
+        DirectLimits::reset();
     }
 
     /**

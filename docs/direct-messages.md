@@ -23,6 +23,10 @@ Claude answers a DM at once too, without tools. A question that needs current or
 - When something can't be looked up, the bot sends that it couldn't, and why.
 - When a fourth task would wait, the bot answers "I'm still looking into other things. Ask me again in a moment." and nothing is handed off.
 
+## Limits
+
+Each person may send 12 direct messages a minute and 400 a day, of which 60 a day may be voice messages, and one person can have 3 messages waiting at once, and at most 16 are waiting or answered at once in all chats. A message over a limit is not answered and starts nothing (no download, no Claude); the person is told so, at most once a minute. The numbers are `DM_MESSAGES_PER_MINUTE`, `DM_MESSAGES_PER_DAY`, `DM_VOICE_MESSAGES_PER_DAY` and `DM_AT_ONCE` in [configuration](configuration.md). A chat with nothing left to do, quiet for an hour, is dropped from memory (not from disk): the next message starts it again.
+
 ## Voice messages in direct messages
 
 Typing isn't always convenient: record a Discord voice message in the DM instead, and the bot answers it in text. The bot recognizes it by Discord's voice message flag, downloads its Ogg Opus audio, converts it to WAV with ffmpeg (`FFMPEG_BINARY`) and transcribes it with whisper.cpp on your machine, with the `WHISPER_*` settings of `.env`.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Assistant\DirectChat;
+use App\Assistant\DirectLimits;
 use Discord\Parts\Channel\Message;
 use React\Promise\Deferred;
 use ReflectionProperty;
@@ -292,6 +293,26 @@ final class DirectLookupTest extends VoiceTestCase
         touch($this->go);
         $this->waitUntil(fn () => count($this->sent) === 4, 'what was looked up');
         $this->assertSame(self::SENT, $this->sent[3]);
+    }
+
+    public function testKeepsAChatWhileSomethingIsBeingLookedUpForIt(): void
+    {
+        $this->chat(self::QUESTION);
+        $this->waitUntil(fn () => count($this->lookups()) === 1, 'the lookup to start');
+
+        // The memory is updated, so nothing else holds the chat: only the search does.
+        $this->assertContains(600.0, $this->timers->pending());
+        $this->timers->elapse(600.0);
+        $this->waitUntil(fn () => $this->logged('Updated memory') !== [], 'the memory');
+        DirectLimits::advance(100000.0);
+        $this->write('Hi, it is Bob.', userId: '666', name: 'Bob');
+
+        $this->assertArrayHasKey('555', (new ReflectionProperty(DirectChat::class, 'chats'))->getValue(), 'The answer to the search still has a chat to go to.');
+
+        touch($this->go);
+        $this->waitUntil(fn () => count($this->sent) >= 3, 'what was looked up');
+        touch($this->go);
+        $this->waitUntil(fn () => count($this->sent) >= 4, 'what was looked up for the other person');
     }
 
     public function testStopsATaskWhoseChatIsBeingFetchedWhenThePersonUsesForget(): void
