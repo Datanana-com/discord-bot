@@ -88,7 +88,7 @@ final class VoiceInterruptionTest extends VoiceTestCase
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->speak($vc, ssrc: 1, userId: '555', seconds: 1.0);
-        $this->waitUntil(fn () => is_file("{$session->directory}/claude-4.ogg"), 'the last sentence to be synthesized');
+        $this->waitUntilTheFirstSentenceIsSpokenAndTheOthersAreReady($session);
 
         // Alice interrupts with another question. The two sentences that were ready are not spoken.
         $this->playing = null;
@@ -243,7 +243,7 @@ final class VoiceInterruptionTest extends VoiceTestCase
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->speak($vc, ssrc: 1, userId: '555', seconds: 1.0);
-        $this->waitUntil(fn () => is_file("{$session->directory}/claude-4.ogg"), 'the last sentence to be synthesized');
+        $this->waitUntilTheFirstSentenceIsSpokenAndTheOthersAreReady($session);
 
         // Alice opts out during the answer: the bot no longer listens to her, and the rest of it isn't spoken anyway.
         VoiceSession::optOut('555');
