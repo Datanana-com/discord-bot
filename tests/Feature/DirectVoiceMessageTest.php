@@ -74,7 +74,7 @@ final class DirectVoiceMessageTest extends VoiceTestCase
             $this->cdn->requests,
         );
         $ffmpeg = file_get_contents($this->ffmpegLog);
-        $this->assertMatchesRegularExpression('#^arg=-loglevel\narg=error\narg=-y\narg=-i\narg=\S+/discord-bot-voice-messages/[0-9a-f]{16}\.ogg\n#', $ffmpeg);
+        $this->assertMatchesRegularExpression('#^arg=-nostdin\narg=-loglevel\narg=error\narg=-y\narg=-protocol_whitelist\narg=file\narg=-f\narg=ogg\narg=-i\narg=\S+/discord-bot-voice-messages/[0-9a-f]{16}\.ogg\n#', $ffmpeg);
         $this->assertStringContainsString("arg=-ar\narg=16000\narg=-ac\narg=1\narg=-c:a\narg=pcm_s16le\n", $ffmpeg);
         $this->assertMatchesRegularExpression(
             '#arg=--model\narg=\S+/ggml-base\.bin\narg=--language\narg=[a-z]+\narg=--no-timestamps\narg=--no-prints\narg=--file\narg=\S+/discord-bot-voice-messages/[0-9a-f]{16}\.wav\n$#',
@@ -224,6 +224,25 @@ final class DirectVoiceMessageTest extends VoiceTestCase
         $this->waitUntil(fn () => $this->sent !== [], 'the answer');
 
         $this->assertSame(['> 🎤 ' . self::SAID . "\n" . self::ANSWER], $this->sent);
+        $this->assertNoVoiceFilesLeft();
+    }
+
+    public function testDoesNotDecodeAFileThatIsNotOgg(): void
+    {
+        // Whatever the file says about itself, it is only decoded when it starts like an Ogg stream.
+        $this->cdn->response = new Response(200, ['Content-Type' => 'audio/ogg'], "#EXTM3U
+#EXTINF:1,x
+file:///etc/hostname
+");
+
+        $this->writeVoice();
+        $this->waitUntil(fn () => $this->sent !== [], 'the reply');
+
+        $this->assertSame([self::COULD_NOT], $this->sent);
+        $this->assertSame(['Could not transcribe a voice message: The voice message is not Ogg audio.'], $this->loggedProblems());
+        $this->assertFileDoesNotExist($this->ffmpegLog, 'ffmpeg was not started.');
+        $this->assertFileDoesNotExist($this->whisperLog);
+        $this->assertFileDoesNotExist($this->claudeLog, 'Claude was not asked.');
         $this->assertNoVoiceFilesLeft();
     }
 

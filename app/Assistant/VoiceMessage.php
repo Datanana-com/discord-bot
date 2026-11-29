@@ -87,8 +87,15 @@ final readonly class VoiceMessage
         $wav = "{$base}.wav";
 
         return Download::toFile($attachment->url, $ogg)
+            ->then(function () use ($ogg) {
+                // Only Ogg audio is decoded: the file's own claims about what it is are not trusted.
+                if (! self::isOgg($ogg)) {
+                    throw new RuntimeException('The voice message is not Ogg audio.');
+                }
+            })
             // The length Discord's client reported can't be trusted, so ffmpeg stops a second after the limit.
-            ->then(fn () => Shell::run([$this->ffmpeg, '-loglevel', 'error', '-y', '-i', $ogg, '-t', (string) (self::MAX_SECONDS + 1), '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', $wav]))
+            // The format is fixed and only local files may be opened, so the file cannot make ffmpeg read anything else.
+            ->then(fn () => Shell::run([$this->ffmpeg, '-nostdin', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-f', 'ogg', '-i', $ogg, '-t', (string) (self::MAX_SECONDS + 1), '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', $wav]))
             ->then(fn () => filesize($wav) > (self::MAX_SECONDS + 0.5) * self::WAV_BYTES_PER_SECOND
                 ? reject(new VoiceMessageTooLongException())
                 : $this->transcriber->transcribe($wav, filesize($wav) / self::WAV_BYTES_PER_SECOND))
@@ -97,6 +104,23 @@ final readonly class VoiceMessage
                     is_file($file) && unlink($file);
                 }
             });
+    }
+
+    /**
+     * Whether the file starts like an Ogg stream.
+     */
+    private static function isOgg(string $file): bool
+    {
+        $handle = @fopen($file, 'rb');
+
+        if ($handle === false) {
+            return false;
+        }
+
+        $start = fread($handle, 4);
+        fclose($handle);
+
+        return $start === 'OggS';
     }
 
     /**
