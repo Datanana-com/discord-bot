@@ -911,8 +911,8 @@ final class RelayTest extends VoiceTestCase
             'text' => self::SAID,
             'voice' => false,
             'images' => [
-                ['url' => 'https://cdn.discordapp.com/attachments/1/2/a.png?ex=abc&hm=def', 'size' => 12345, 'content_type' => 'image/png'],
-                ['url' => 'https://cdn.discordapp.com/attachments/1/2/b.jpg?ex=abc&hm=def', 'size' => 50, 'content_type' => 'image/jpeg'],
+                ['url' => 'https://cdn.discordapp.com/attachments/1/2/a.png?ex=abc&hm=def', 'size' => 12345, 'content_type' => 'image/png', 'index' => 1],
+                ['url' => 'https://cdn.discordapp.com/attachments/1/2/b.jpg?ex=abc&hm=def', 'size' => 50, 'content_type' => 'image/jpeg', 'index' => 2],
             ],
         ]], $this->relayed(), 'Only where to fetch them, never their file names.');
         $this->assertSame([], $this->cdn->requests, 'The console fetches them, the bot does not.');
@@ -998,6 +998,7 @@ final class RelayTest extends VoiceTestCase
 
         $this->assertSame(["Image 2 was not sent: it is not a PNG, JPEG, WebP or GIF.\nImage 4 was not sent: it is bigger than 10 MB.\n" . self::ACK], $this->sent);
         $this->assertSame(['a.png', 'c.png'], array_map(fn (array $image) => basename(parse_url($image['url'], PHP_URL_PATH)), $this->relayed()[0]['images']));
+        $this->assertSame([1, 3], array_column($this->relayed()[0]['images'], 'index'), 'Numbered by place in the message, so the notes of the console name the same picture.');
     }
 
     public function testSendsNoMoreThanEightPicturesAndSaysSoForTheRest(): void

@@ -182,7 +182,8 @@ final class Relay
                 continue;
             }
 
-            $pictures[] = ['url' => $url, 'size' => $size, 'content_type' => $type];
+            // The place in the message, so that the console numbers its own notes the way this bot numbers theirs.
+            $pictures[] = ['url' => $url, 'size' => $size, 'content_type' => $type, 'index' => $number];
         }
 
         return [$pictures, $notes];
