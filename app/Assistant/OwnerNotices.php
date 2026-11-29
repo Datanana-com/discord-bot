@@ -38,7 +38,10 @@ final class OwnerNotices
     private const array NOT_THERE = [403, 404, 501];
 
     /** The only address a notice may link to: a page of the console's, and the number of the poke on it. */
-    private const string LINK = '~^https://[A-Za-z0-9.-]+(?::\d{1,5})?/#poke-\d{1,6}$~';
+    private const string LINK = '~^https://[A-Za-z0-9.-]+(?::\d{1,5})?/#poke-\d{1,6}\z~';
+
+    /** The notice's one link is the console's `url`: a link of its own in the words would be a second one. */
+    private const string LINK_IN_TEXT = '~https?://|www\.|discord\.gg|//\S~i';
 
     /** @var array<int, true> The notices held back because there is no one person to send them to, so that it is logged once. */
     private array $withheld = [];
@@ -115,7 +118,7 @@ final class OwnerNotices
         $text = $row['text'] ?? null;
         $url = $row['url'] ?? null;
 
-        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > self::MAX_TEXT || ! is_string($url) || preg_match(self::LINK, $url) !== 1) {
+        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > self::MAX_TEXT || preg_match(self::LINK_IN_TEXT, $text) === 1 || ! is_string($url) || preg_match(self::LINK, $url) !== 1) {
             ($this->log)('warning', 'The console listed a notice that cannot be posted.');
 
             return resolve(null);

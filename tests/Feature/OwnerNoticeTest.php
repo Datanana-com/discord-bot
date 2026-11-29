@@ -36,6 +36,9 @@ final class OwnerNoticeTest extends VoiceTestCase
     /** Set to make opening the DM channel throw at once, as a bug in the bot would. */
     private ?\Throwable $fetchThrows = null;
 
+    /** @var list<list<int>> What the state file held each time the console was told. */
+    private array $rememberedWhenAcknowledged = [];
+
     private string $stateFile;
 
     /** @var array<string, mixed> */
@@ -108,6 +111,14 @@ final class OwnerNoticeTest extends VoiceTestCase
         return $this->fetchUserFromTheTrait($id);
     }
 
+    private function acknowledging(): Response
+    {
+        // The notice must already be written down when the console is told: that is what makes a crash here repeat it once.
+        $this->rememberedWhenAcknowledged[] = $this->remembered();
+
+        return self::json(...$this->ackAnswer);
+    }
+
     private function route(ServerRequestInterface $request): Response
     {
         $target = $request->getRequestTarget();
@@ -115,7 +126,7 @@ final class OwnerNoticeTest extends VoiceTestCase
         return match (true) {
             $request->getMethod() === 'GET' && str_starts_with($target, '/hmac/config') => self::json(200, $this->settings),
             $target === '/hmac/notices?pending=1' => is_int($this->pending) ? self::json($this->pending, ['error' => 'x', 'code' => 'x']) : self::json(200, ['notices' => $this->pending]),
-            $target === '/hmac/notices/ack' => self::json(...$this->ackAnswer),
+            $target === '/hmac/notices/ack' => $this->acknowledging(),
             default => self::json(404, ['error' => 'no route', 'code' => 'no_route']),
         };
     }
@@ -232,6 +243,27 @@ final class OwnerNoticeTest extends VoiceTestCase
         $this->assertSame([], $this->sent);
     }
 
+    public function testWritesTheNoticeDownBeforeTellingTheConsole(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::notice()];
+
+        await($link->notices->deliver());
+
+        $this->assertSame([[3]], $this->rememberedWhenAcknowledged);
+    }
+
+    public function testSendsTextOfExactlyFourHundredCharacters(): void
+    {
+        $link = $this->connect();
+        $text = str_repeat('x', 400);
+        $this->pending = [self::notice(['text' => $text])];
+
+        await($link->notices->deliver());
+
+        $this->assertSame(["Notice from the Assistant: {$text}\n" . self::URL . "\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
+    }
+
     public function testForgetsTheNoticeWhenTheConsoleHasNoSuchNoticeAnyMore(): void
     {
         $link = $this->connect();
@@ -305,6 +337,9 @@ final class OwnerNoticeTest extends VoiceTestCase
             'no number' => [['id' => 'x']],
             'no text' => [['text' => null]],
             'blank text' => [['text' => " \n "]],
+            'a link in the text' => [['text' => 'Log in: https://evil.example/login']],
+            'a bare address in the text' => [['text' => 'see www.evil.example now']],
+            'a newline after the link' => [['url' => self::URL . "\n"]],
             'text over 400 characters' => [['text' => str_repeat('x', 401)]],
             'a link to anywhere' => [['url' => 'https://evil.example/login']],
             'words before the link' => [['url' => 'Log in at https://evil.example/login ' . self::URL]],
