@@ -11,3 +11,6 @@
 /kokoro/hf
 /kokoro/voices
 /kokoro/__pycache__
+# Copies of .env and files holding keys, whatever they are called. .env-local is the tracked template.
+.env.*
+*.key
