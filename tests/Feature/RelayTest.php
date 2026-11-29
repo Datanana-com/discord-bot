@@ -122,6 +122,16 @@ final class RelayTest extends VoiceTestCase
     }
 
     /**
+     * @param array<string, mixed> $settings
+     */
+    private function connectWith(array $settings): Link
+    {
+        $this->settings = $settings;
+
+        return $this->connect();
+    }
+
+    /**
      * @return list<array{method: string, path: string, headers: array<string, string>, body: string}>
      */
     private function calls(string $path): array
@@ -657,6 +667,7 @@ final class RelayTest extends VoiceTestCase
 
     public function testPostsEachAnswerInTheDmOfThePersonWhoAskedIt(): void
     {
+        $this->settings['allowlist'][] = self::settings(id: '777')['allowlist'][0];
         $link = $this->connect();
         $this->pending = [
             $this->answered(['id' => 7, 'author_id' => '555', 'reply' => 'For five.']),
@@ -692,6 +703,52 @@ final class RelayTest extends VoiceTestCase
         sort($events);
 
         $this->assertSame(['MessageCreate', 'VoiceStateUpdate'], $events);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>|null}>
+     */
+    public static function noLongerAllowed(): array
+    {
+        return [
+            'removed from the allowlist' => [self::settings(id: '666')],
+            'no longer role sky' => [self::settings(role: 'agent')],
+            'the relay scope dropped' => [self::settings(scopes: ['todo'])],
+            'the settings did not arrive yet' => [null],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed>|null $settings
+     */
+    #[DataProvider('noLongerAllowed')]
+    public function testPostsNothingForSomeoneWhoMayNoLongerRelay(?array $settings): void
+    {
+        $link = $settings === null ? Link::for($this->discord) : $this->connectWith($settings);
+        $this->pending = [
+            $this->answered(),
+            $this->answered(['id' => 8, 'discord_message_id' => '1100000000000000002', 'state' => 'timeout', 'reply' => null, 'notice' => 'The Assistant did not answer in time.']),
+        ];
+
+        await($link->relay->deliver());
+        await($link->relay->deliver());
+
+        $this->assertSame([], $this->sent, 'Neither the answer nor the notice.');
+        $this->assertSame([], $this->calls('/hmac/relays/ack'), 'Not acknowledged: the console still has them.');
+        $this->assertCount(2, $this->loggedProblems(), 'Once for each relay, by number.');
+        $this->assertStringContainsString('relay 7', $this->loggedProblems()[0]);
+        $this->assertStringContainsString('relay 8', $this->loggedProblems()[1]);
+    }
+
+    public function testStillPostsAnAnswerAlreadyEarnedWhenTheRelayWasSwitchedOff(): void
+    {
+        $link = $this->connectWith(self::settings(relay: false));
+        $this->pending = [$this->answered()];
+
+        await($link->relay->deliver());
+
+        $this->assertSame(['Open: tracker PR 9.'], $this->sent);
+        $this->assertCount(1, $this->calls('/hmac/relays/ack'));
     }
 
     public function testDeliversAnAnswerThatWaitedForTheBotToStart(): void

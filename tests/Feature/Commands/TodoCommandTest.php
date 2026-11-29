@@ -7,12 +7,14 @@ namespace Tests\Feature\Commands;
 use App\Assistant\Todo;
 use App\Commands\Global\TodoCommand;
 use App\Console\Link;
+use Discord\Parts\Channel\Channel;
 use Psr\Http\Message\ServerRequestInterface;
 use React\Http\Message\Response;
 use Tests\Feature\ChatsInDirectMessages;
 use Tests\Fixtures\FakeConsole;
 
 use function React\Async\await;
+use function React\Promise\reject;
 
 /**
  * `/todo` adds a request through the bot console, and the status changes of the requests are posted where they were asked.
@@ -21,7 +23,7 @@ final class TodoCommandTest extends CommandTestCase
 {
     use ChatsInDirectMessages;
 
-    private const string ADDED = 'Added R-12. Not started: an agent picks it up by hand for now.';
+    private const string ADDED = 'Added R-12. Not started: an agent picks it up by hand.';
 
     private FakeConsole $console;
 
@@ -397,23 +399,45 @@ final class TodoCommandTest extends CommandTestCase
         $this->assertSame(['sent the-channel'], $this->events, 'In the channel, not in a DM.');
     }
 
-    public function testTriesAChangeAgainWhenItCannotBePosted(): void
+    public function testFallsBackToTheDmWhenTheChannelCannotBePostedIn(): void
     {
         $link = $this->startedPolling();
-        $this->changesAnswer = [200, ['cursor' => 41, 'changes' => [['event_id' => 41, 'public_id' => 'R-7', 'status' => 'done', 'author_id' => '555']]]];
-        $this->sendError = new \RuntimeException('Cannot send messages to this user');
+        $blocked = static::getStubBuilder(Channel::class)->disableOriginalConstructor()->onlyMethods(['sendMessage'])->getStub();
+        $blocked->method('sendMessage')->willReturn(reject(new \RuntimeException('Missing Permissions')));
+        $this->knownChannels['777'] = $blocked;
+        $this->changesAnswer = [200, ['cursor' => 41, 'changes' => [['event_id' => 41, 'public_id' => 'R-7', 'status' => 'done', 'author_id' => '555', 'channel_id' => '777']]]];
 
         await($link->todo->poll());
 
-        $this->assertSame(5, json_decode(file_get_contents($this->stateFile), true)['cursor'], 'Not moved past it.');
-        $this->assertStringContainsString('Could not post the status of R-7: Cannot send messages to this user', $this->loggedProblems()[0]);
+        $this->assertSame(['R-7 is done.'], $this->sent);
+        $this->assertSame(['sent 555'], $this->events, 'In the DM of the person who asked.');
+        $this->assertSame(41, json_decode(file_get_contents($this->stateFile), true)['cursor']);
+        $this->assertSame([], $this->loggedProblems());
+    }
+
+    public function testGivesUpOnAChangeThatCannotBePostedAnywhereAndGoesOn(): void
+    {
+        $link = $this->startedPolling();
+        $this->changesAnswer = [200, ['cursor' => 42, 'changes' => [
+            ['event_id' => 41, 'public_id' => 'R-7', 'status' => 'done', 'author_id' => '555'],
+            ['event_id' => 42, 'public_id' => 'R-8', 'status' => 'done', 'author_id' => '666'],
+        ]]];
+        $this->sendError = new \RuntimeException('Cannot send messages to this user: secret');
+
+        await($link->todo->poll());
+
+        $this->assertSame(42, json_decode(file_get_contents($this->stateFile), true)['cursor'], 'Moved past both: one change does not block the others.');
+        $this->assertCount(2, $this->loggedProblems());
+        $this->assertStringContainsString('Could not post the status of R-7', $this->loggedProblems()[0]);
+        $this->assertStringContainsString('Could not post the status of R-8', $this->loggedProblems()[1]);
+        $this->assertStringNotContainsString('secret', implode($this->loggedProblems()), 'Ids only.');
 
         $this->sendError = null;
+        $this->changesAnswer = [200, ['cursor' => 43, 'changes' => [['event_id' => 43, 'public_id' => 'R-9', 'status' => 'done', 'author_id' => '555']]]];
         await($link->todo->poll());
 
-        // The first try is recorded too: it was made, and failed.
-        $this->assertSame(['R-7 is done.', 'R-7 is done.'], $this->sent);
-        $this->assertSame(41, json_decode(file_get_contents($this->stateFile), true)['cursor']);
+        $this->assertSame(['R-9 is done.'], array_slice($this->sent, -1));
+        $this->assertSame(43, json_decode(file_get_contents($this->stateFile), true)['cursor']);
     }
 
     public function testDoesNotReadTheChangesAgainAfterARestart(): void

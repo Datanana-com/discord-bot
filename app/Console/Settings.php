@@ -45,6 +45,18 @@ final class Settings
     }
 
     /**
+     * Whether an answer for this person's relay may still be posted: they are still on the allowlist with role sky
+     * and the scope relay. Not `dm_relay`: an answer already earned is delivered though the relay was switched off.
+     * Before the first copy of the settings arrives nobody is on the list, so nothing is posted.
+     */
+    public function mayReceive(string $userId): bool
+    {
+        $entry = $this->allowlist[$userId] ?? null;
+
+        return $entry !== null && $entry['role'] === 'sky' && in_array('relay', $entry['scopes'], true);
+    }
+
+    /**
      * Whether the person may add to-dos. Unknown until the first copy arrives.
      */
     public function todos(string $userId): bool

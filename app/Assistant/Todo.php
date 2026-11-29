@@ -110,7 +110,7 @@ final class Todo
                 return "Added {$publicId}. Over today's limit: it waits for tomorrow.";
             }
 
-            return "Added {$publicId}. Not started: an agent picks it up by hand for now.";
+            return "Added {$publicId}. Not started: an agent picks it up by hand.";
         }
 
         return match (true) {
@@ -186,18 +186,14 @@ final class Todo
 
             $changes = array_values(array_filter((array) ($answer['body']['changes'] ?? []), is_array(...)));
 
-            // One after the other. The cursor moves past a change once it is posted: one that can't be is tried again.
-            $chain = resolve(true);
+            // One after the other: each moves the cursor past itself, posted or given up on.
+            $chain = resolve(null);
 
             foreach ($changes as $change) {
-                $chain = $chain->then(fn (bool $ok) => $ok ? $this->tell($change) : false);
+                $chain = $chain->then(fn () => $this->tell($change));
             }
 
-            return $chain->then(function (bool $ok) use ($cursor, $since, $changes) {
-                if (! $ok) {
-                    return null;
-                }
-
+            return $chain->then(function () use ($cursor, $since, $changes) {
                 $this->state->setCursor($cursor);
 
                 return $cursor > $since && count($changes) > 0 ? $this->fetch($cursor) : null;
@@ -210,7 +206,7 @@ final class Todo
      *
      * @param array<string, mixed> $change
      *
-     * @return PromiseInterface<bool> Whether it is done with: posted, or nothing to post.
+     * @return PromiseInterface<bool> Always true once it is done with: posted, given up on, or nothing to post.
      */
     private function tell(array $change): PromiseInterface
     {
@@ -235,20 +231,23 @@ final class Todo
         $authorId = is_string($change['author_id'] ?? null) ? $change['author_id'] : null;
         $channelId = is_string($change['channel_id'] ?? null) ? $change['channel_id'] : null;
         $channel = $channelId === null ? null : $this->discord->getChannel($channelId);
-        $where = $channel !== null ? resolve($channel) : ($authorId === null ? null : Posting::dm($this->discord, $authorId));
+        $post = fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $text));
+        $dm = $authorId === null ? null : fn () => Posting::dm($this->discord, $authorId)->then($post);
 
-        if ($where === null) {
+        if ($channel === null && $dm === null) {
             ($this->log)('warning', "Could not tell where {$publicId} was asked.");
 
             return resolve($done());
         }
 
-        return $where
-            ->then(fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $text)))
-            ->then($done, function (Throwable $e) use ($publicId) {
-                ($this->log)('warning', "Could not post the status of {$publicId}: " . $e->getMessage());
+        // The channel where it was asked, and the person's DM when that fails (no permission there, or it is gone).
+        // A change that cannot be posted either way is given up on: one change must not block all the others.
+        return ($channel !== null ? $post($channel) : $dm())
+            ->catch(fn (Throwable $e) => $channel !== null && $dm !== null ? $dm() : throw $e)
+            ->then($done, function (Throwable $e) use ($publicId, $done) {
+                ($this->log)('warning', "Could not post the status of {$publicId}: giving up on it.");
 
-                return false;
+                return $done();
             });
     }
 

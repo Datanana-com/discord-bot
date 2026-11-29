@@ -34,7 +34,7 @@
 | `MEMORY_PATH` | `memories` | Where the bot keeps what it remembers about each person, one file per person, and in its `groups` folder what it remembers about each group of people it has calls with. |
 | `BOT_CONSOLE_URL` | | The bot console's address, e.g. `http://127.0.0.1:4780`. When set, the bot tells it about every DM it handles, so that the console's history shows them: see [Direct messages in the console](direct-messages.md#direct-messages-in-the-console). Empty or unset: nothing is reported. |
 | `BOT_CONSOLE_STATE_FILE` | `databases/console-state.json` | Where the bot keeps, as numbers only, how far it read the console's status changes of `/todo` requests and which relay answers it already posted but could not acknowledge, so that an answer is posted once, also across a restart. Created with mode 0600. See [Relay to the Assistant](direct-messages.md#relay-to-the-assistant). |
-| `BOT_CONSOLE_KEY_FILE` | | Path to a file that holds the key (as plain text, read as it is, without its trailing newline) the bot signs those reports with. Read when the first report is made. Without it, or when it can't be read, nothing is reported and the log says so once. |
+| `BOT_CONSOLE_KEY_FILE` | | Path to a file that holds the key (as plain text, read as it is, without its trailing newline) the bot signs those reports with. Read when the bot starts; keep the file private (mode 0600: the bot does not check it). Without it, or when it can't be read, nothing is reported and the log says so once. |
 
 `VOICE_WAKE_WORD`, `WHISPER_LANGUAGE`, `PIPER_MODEL` and `CLAUDE_MODEL` are the defaults for every server the bot is in. Each server can change its own with `/settings`.
 

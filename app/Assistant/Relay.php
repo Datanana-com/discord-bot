@@ -72,6 +72,9 @@ final class Relay
     /** @var array<string, true> The messages already handled, by Discord ID: Discord can deliver one twice. */
     private array $seen = [];
 
+    /** @var array<int, true> The relays whose answers are held back, by relay number, so that it is logged once. */
+    private array $withheld = [];
+
     private bool $polling = false;
 
     /**
@@ -281,6 +284,18 @@ final class Relay
 
         if (! is_int($id) || ! is_string($messageId) || ! is_string($authorId)) {
             ($this->log)('warning', 'The console listed a relay that cannot be posted.');
+
+            return resolve(null);
+        }
+
+        // Whoever asked may have been removed from the allowlist or demoted since: nothing of theirs is posted then, and
+        // it is not acknowledged either, so that the console still has it. This holds for the notices as well.
+        if (! $this->settings->mayReceive($authorId)) {
+            if (! isset($this->withheld[$id])) {
+                $this->withheld[$id] = true;
+                $this->withheld = array_slice($this->withheld, -500, preserve_keys: true);
+                ($this->log)('warning', "Held back relay {$id}: its author is not allowed to relay.", ['relay' => $id]);
+            }
 
             return resolve(null);
         }
