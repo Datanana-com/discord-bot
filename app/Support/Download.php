@@ -30,6 +30,20 @@ final class Download
     private static ?ConnectorInterface $connector = null;
 
     /**
+     * Whether a file may be downloaded from this URL: https, on one of Discord's attachment hosts, with no
+     * login in it and no other port.
+     */
+    public static function allowed(string $url): bool
+    {
+        $parts = parse_url($url);
+
+        return $parts !== false
+            && ($parts['scheme'] ?? '') === 'https'
+            && in_array(strtolower($parts['host'] ?? ''), self::HOSTS, true)
+            && ! isset($parts['user']) && ! isset($parts['pass']) && ! isset($parts['port']);
+    }
+
+    /**
      * Saves the file at the URL.
      *
      * @return PromiseInterface<null> Rejects when the URL isn't https on one of Discord's attachment hosts,
@@ -40,7 +54,7 @@ final class Download
     {
         $parts = parse_url($url);
 
-        if (($parts['scheme'] ?? '') !== 'https' || ! in_array(strtolower($parts['host'] ?? ''), self::HOSTS, true)) {
+        if (! self::allowed($url)) {
             // The URL itself isn't in the message: Discord's carry a signature.
             return reject(new RuntimeException('Not downloading from ' . ($parts['host'] ?? 'an unknown host') . ": it isn't one of Discord's attachment hosts, or it isn't https."));
         }
