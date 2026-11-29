@@ -238,9 +238,9 @@ final class DirectChat
 
                         // What the bot heard comes first, so the person sees when whisper misheard. Voice messages
                         // show no text in the DM, so the quote is also what later prompts have of their words.
-                        return $this->send($channel, $voice ? "> 🎤 {$text}\n{$answer}" : $answer)->then(function () use ($task, $hard, $message, $forgotten, $voice, $text, $answer, $ms) {
+                        return $this->send($channel, $voice ? "> 🎤 {$text}\n{$answer}" : $answer)->then(function (bool $sent) use ($task, $hard, $message, $forgotten, $voice, $text, $answer, $ms) {
                             // Told once the answer is in the DM, so that a send that fails is one 'failed' and not also 'answered'.
-                            $this->tell($message, $voice, mb_strlen($text), 'answered', null, mb_strlen($answer), $ms);
+                            $this->tell($message, $voice, mb_strlen($text), $sent ? 'answered' : 'failed', $sent ? null : 'answer not sent', $sent ? mb_strlen($answer) : null, $ms);
 
                             // Once the answer is in the DM, so that it is among the messages the lookup gets.
                             if ($task !== null) {
@@ -426,7 +426,7 @@ final class DirectChat
      *
      * @param string $mark A first line for every message, when the text comes from the web.
      * @param bool $suppressEmbeds Whether Discord shows no preview of the links in it.
-     * @return PromiseInterface<mixed> It never rejects.
+     * @return PromiseInterface<bool> Whether every message was sent. It never rejects.
      */
     private function send(Channel $channel, string $content, string $mark = '', bool $suppressEmbeds = false): PromiseInterface
     {
@@ -438,8 +438,10 @@ final class DirectChat
                 MessageBuilder::new()->setContent($part)->setSuppressEmbedsFlag($suppressEmbeds)->setAllowedMentions(['parse' => []]),
             )),
             resolve(null),
-        )->catch(function (Throwable $e) {
+        )->then(fn () => true)->catch(function (Throwable $e) {
             $this->log('warning', 'Could not send a DM: ' . $e->getMessage());
+
+            return false;
         });
     }
 

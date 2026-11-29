@@ -181,6 +181,19 @@ final class DirectConsoleEventsTest extends VoiceTestCase
         $this->assertStringNotContainsString('secret', $this->console->requests[0]['body']);
     }
 
+    public function testReportsADmWhoseAnswerCouldNotBeSentAsFailedOnce(): void
+    {
+        $this->sendError = new \RuntimeException('Cannot send messages to this user');
+
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->console->requests !== [] && $this->loggedProblems() !== [], 'the report and the failure');
+
+        $this->assertCount(1, $this->console->requests, 'One report for one DM.');
+        $event = $this->event();
+        $this->assertSame(['failed', 'answer not sent', false, mb_strlen(self::SAID), null], [$event['outcome'], $event['reason'], $event['voice'], $event['text_len'], $event['reply_len']]);
+        $this->assertStringNotContainsString('secret', $this->console->requests[0]['body']);
+    }
+
     public function testReportsAMessageWithoutTextAsIgnoredAndStillDropsIt(): void
     {
         $this->write('');
