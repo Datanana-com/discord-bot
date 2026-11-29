@@ -7,6 +7,7 @@ namespace App\Commands\Global;
 use App\CommandAbstract;
 use App\Commands\RecordsCalls;
 use App\Settings\GuildSettings;
+use App\Voice\MeetCooldown;
 use App\Voice\Meeting;
 use App\Voice\VoiceSession;
 use Discord\Builders\MessageBuilder;
@@ -65,6 +66,15 @@ final class MeetCommand extends CommandAbstract
             return $this->refuse($interaction, '/meet', $problem);
         }
 
+        // Counted once the meeting is allowed: a refusal above costs nothing. Only the people invited are pinged, so this is what limits it.
+        $wait = MeetCooldown::take((string) $interaction->guild_id, (string) $interaction->user?->id);
+
+        if ($wait > 0) {
+            $minutes = (int) ceil($wait / 60);
+
+            return $this->refuse($interaction, '/meet', 'You can start one meeting every ' . (MeetCooldown::SECONDS / 60) . " minutes. Try again in {$minutes} " . ($minutes === 1 ? 'minute' : 'minutes') . '.');
+        }
+
         $invited = $this->invited($interaction);
 
         // Making the channel and joining it can take longer than the 3 seconds Discord waits for a response.
@@ -88,7 +98,7 @@ final class MeetCommand extends CommandAbstract
      * Joins the meeting's channel, records it and tells the people invited.
      *
      * @param list<string> $invited
-     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string} $settings
+     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string} $settings
      */
     private function meet(Interaction $interaction, Guild $guild, Channel $channel, array $invited, array $settings)
     {

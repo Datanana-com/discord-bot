@@ -6,6 +6,7 @@ namespace Tests\Feature\Commands;
 
 use App\Commands\Global\RecallCommand;
 use App\Settings\GuildSettings;
+use App\Voice\Participants;
 use App\Voice\VoiceSession;
 use Discord\Builders\MessageBuilder;
 use Discord\Discord;
@@ -205,7 +206,7 @@ Question: " . self::QUESTION . "
     {
         $this->recall(self::QUESTION);
 
-        $this->assertSame([['content' => 'Nothing has been recorded in this server yet.', 'ephemeral' => true]], $this->responses);
+        $this->assertSame([['content' => 'There are no saved calls you can ask about in this server yet.', 'ephemeral' => true]], $this->responses);
         $this->assertSame([], $this->acknowledgements, 'There is nothing to wait for.');
         $this->assertFileDoesNotExist($this->claudeLog, 'Claude was not asked.');
     }
@@ -218,8 +219,61 @@ Question: " . self::QUESTION . "
 
         $this->recall(self::QUESTION);
 
-        $this->assertSame([['content' => 'Nothing has been recorded in this server yet.', 'ephemeral' => true]], $this->responses);
+        $this->assertSame([['content' => 'There are no saved calls you can ask about in this server yet.', 'ephemeral' => true]], $this->responses);
         $this->assertFileDoesNotExist($this->claudeLog, 'Claude was not asked.');
+    }
+
+    public function testOnlyAnswersFromTheCallsThePersonWasIn(): void
+    {
+        // From before who was in a call was kept: it has no list, so it is open to everyone in the server, as it was.
+        $this->call('2026-10-01_09-00-00', "[09:00:05] Alice: The old call.\n");
+        $this->call('2026-10-02_09-00-00', "[09:00:05] Alice: Alice and Bob were here.\n", people: ['555', '666']);
+        $this->call('2026-10-03_09-00-00', "[09:00:05] Bob: Bob and Carol were here.\n", people: ['666', '777']);
+
+        $this->recall(self::QUESTION);
+        $this->waitUntil(fn () => $this->updates !== [], 'the answer');
+
+        $sent = file_get_contents($this->claudeLog);
+        $this->assertStringContainsString('The old call.', $sent);
+        $this->assertStringContainsString('Alice and Bob were here.', $sent);
+        $this->assertStringNotContainsString('Bob and Carol were here.', $sent, 'Alice was not in that call.');
+        // Nothing says that a call was left out: it would say there is one.
+        $this->assertStringNotContainsString('-#', $this->updates[0]);
+    }
+
+    public function testNeverGivesACallToSomeoneWhoWasNotInIt(): void
+    {
+        $this->call('2026-10-03_09-00-00', "[09:00:05] Bob: The password is hunter2.\n", people: ['666', '777']);
+        $this->call('2026-10-04_09-00-00', "[09:00:05] Bob: Nobody was recorded in this one.\n", people: []);
+
+        $this->recall(self::QUESTION);
+
+        $this->assertSame([['content' => 'There are no saved calls you can ask about in this server yet.', 'ephemeral' => true]], $this->responses);
+        $this->assertFileDoesNotExist($this->claudeLog, 'Claude was not asked: the call never reached it.');
+    }
+
+    public function testAskingAsSomeoneWhoWasInTheCallIsAnswered(): void
+    {
+        $this->call('2026-10-03_09-00-00', "[09:00:05] Bob: Carol's idea.\n", people: ['666', '777']);
+
+        $this->recall(self::QUESTION, userId: '777');
+        $this->waitUntil(fn () => $this->updates !== [], 'the answer');
+
+        $this->assertStringContainsString("Carol's idea.", file_get_contents($this->claudeLog));
+    }
+
+    public function testACallInProgressIsOnlyForThePeopleInIt(): void
+    {
+        $channel = $this->voiceChannel();
+        $this->inCall('666');
+        $session = VoiceSession::start($this->voiceClient($channel), $channel, $this->discord);
+        file_put_contents("{$session->directory}/transcript.txt", "[09:00:05] Bob: Said alone.\n");
+
+        $this->recall(self::QUESTION);
+
+        // Alice is not in the call that is being recorded.
+        $this->assertSame(['666'], Participants::read($session->directory));
+        $this->assertSame([['content' => 'There are no saved calls you can ask about in this server yet.', 'ephemeral' => true]], $this->responses);
     }
 
     public function testOnlyWorksInAServer(): void
@@ -409,11 +463,15 @@ Question: " . self::QUESTION . "
      *
      * @param string $startedAt The call's folder, named after when it started.
      */
-    private function call(string $startedAt, string $transcript, ?string $summary = null, string $guildId = self::GUILD_ID): void
+    private function call(string $startedAt, string $transcript, ?string $summary = null, string $guildId = self::GUILD_ID, ?array $people = null): void
     {
         $directory = "{$this->recordings}/{$guildId}/{$startedAt}";
         mkdir($directory, 0755, true);
         file_put_contents("{$directory}/transcript.txt", $transcript);
+
+        if ($people !== null) {
+            Participants::start($directory, $people);
+        }
 
         if ($summary !== null) {
             file_put_contents("{$directory}/summary.md", $summary . "\n");
@@ -454,9 +512,9 @@ Question: " . self::QUESTION . "
      *
      * @param string|null $guildId The server it was used in, or null for a direct message.
      */
-    private function recall(string $question, ?string $guildId = self::GUILD_ID): void
+    private function recall(string $question, ?string $guildId = self::GUILD_ID, string $userId = '555'): void
     {
-        $user = (object) ['id' => '555', 'username' => 'alice'];
+        $user = (object) ['id' => $userId, 'username' => 'alice'];
 
         $interaction = static::getStubBuilder(ApplicationCommand::class)
             ->setConstructorArgs([

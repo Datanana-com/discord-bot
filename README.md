@@ -17,7 +17,7 @@ It includes a voice bot that records calls, lets people talk to Claude out loud,
 | Past calls | `/recall` answers questions from the server's saved calls. | [Asking about past calls](docs/recall.md) |
 | Private meetings | `/meet` makes a private voice channel for the people you pick, and records it. | [Private meetings](docs/meetings.md) |
 | Opting out | `/optout` stops the bot from recording, transcribing or answering you. | [Opting out](docs/opting-out.md) |
-| Settings per server | `/settings` gives a server its own wake word, language, voice and Claude model. | [Settings](docs/configuration.md#settings-for-each-server) |
+| Settings per server | `/settings` gives a server its own wake word, language, voice and Claude model, and can limit `/record` and `/meet` to a role. | [Settings](docs/configuration.md#settings-for-each-server) |
 
 ## Commands
 
@@ -28,8 +28,8 @@ They are registered when `BOT_SLASH_COMMANDS` is set.
 | `/record` | Joins your voice channel, records it, and lets everyone in it talk to Claude. |
 | `/stop` | Finishes the recordings and leaves the channel. The summary follows. Only whoever is in the call, or has the Manage Server permission, can use it. |
 | `/meet person:@Spartan` | Makes a private voice channel for you and up to four people, and records it like `/record`. |
-| `/recall question:<text>` | Asks Claude about the server's saved calls. Only you see the answer. |
-| `/settings` | Shows or changes the server's wake word, language, voice and Claude model. Needs **Manage Server**. |
+| `/recall question:<text>` | Asks Claude about the server's saved calls you were in. Only you see the answer. |
+| `/settings` | Shows or changes the server's wake word, language, voice, Claude model and the role that can use `/record` and `/meet`. Needs **Manage Server**. |
 | `/stats` | Shows how the server has used the bot. |
 | `/optout`, `/optin` | Stops the bot from recording, transcribing or answering you, in every server, or lets it again. |
 | `/memory` | Shows what the bot remembers about you. `/memory with:@Spartan` shows a group's memory. |
@@ -142,7 +142,7 @@ More in [docs/memory.md](docs/memory.md).
 - **Opting out.** After `/optout`, no recording of you is kept, what you say isn't transcribed or sent to Claude (except a sentence that names the bot, when you opt out within about half a second of finishing it: it was sent while you paused, and is ended and not answered; see [docs/voice-calls.md](docs/voice-calls.md)), and Claude doesn't answer you, in every server. Discord still sends the bot your audio: the voice library holds it in memory and in a temporary file until the call ends, and the bot keeps none of it. `/optin` undoes it. See [docs/opting-out.md](docs/opting-out.md).
 - **What Claude can do.** Claude runs with every tool disabled, no MCP servers and from an empty directory, so nothing said can make it read or change anything on your computer. The one exception is the model that looks things up, which can search the web and do nothing else.
 - **Where things are kept.** Recordings, transcripts, summaries and memories stay on the bot's machine, where anyone with access to the machine can read them. Memory files can only be read by the user the bot runs as (mode 0600). Recordings are kept until you delete them, unless `RECORDINGS_RETENTION_DAYS` is set.
-- **Who can use it.** Anyone in the server can use `/record`, `/meet` and `/recall`, and so ask about any call saved in the server. Server admins can restrict a command to some roles, members or channels under Server Settings → Integrations. Anyone who shares a server with the bot can send it direct messages.
+- **Who can use it.** Anyone in the server can use `/record`, `/meet` and `/recall`, until a server sets a role with `/settings record_role`: then only members with it can use `/record` and `/meet`. `/recall` only answers from the calls the person was in (calls saved before the bot kept who was in them stay open to everyone in the server). Server admins can restrict a command to some roles, members or channels under Server Settings → Integrations. Anyone who shares a server with the bot can send it direct messages.
 - **Private meetings.** Claude's answers and the summary of a `/meet` call are posted in the channel where `/meet` was used, so use it in a channel only the people in the meeting can read. Server admins and the server's owner see every channel.
 - **Usage.** Answers, summaries, lookups and memory updates count against your Claude subscription's usage limits.
 

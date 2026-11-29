@@ -21,7 +21,7 @@ use Discord\Parts\Permissions\Permission;
 
 final class SettingsCommand extends CommandAbstract implements SuggestsOptions
 {
-    public string $description = "Shows or changes this server's wake word, language, voice and Claude model.";
+    public string $description = "Shows or changes this server's wake word, language, voice, Claude model and who can record.";
 
     public array $options = [
         [
@@ -50,6 +50,16 @@ final class SettingsCommand extends CommandAbstract implements SuggestsOptions
                 ['name' => 'sonnet', 'value' => 'sonnet'],
                 ['name' => 'opus', 'value' => 'opus'],
             ],
+        ],
+        [
+            'type' => Option::ROLE,
+            'name' => 'record_role',
+            'description' => 'The only role that can use /record and /meet. Everyone can until you set one.',
+        ],
+        [
+            'type' => Option::BOOLEAN,
+            'name' => 'record_anyone',
+            'description' => 'Lets everyone use /record and /meet again, whatever role was set.',
         ],
         [
             'type' => Option::BOOLEAN,
@@ -121,15 +131,16 @@ final class SettingsCommand extends CommandAbstract implements SuggestsOptions
         }
 
         $reset = ($given['reset'] ?? false) === true;
+        $anyone = ($given['record_anyone'] ?? false) === true;
         // Discord can still offer an option of another version of the command: it is ignored.
         $values = self::tidy(array_intersect_key($given, GuildSettings::DEFAULTS));
 
-        if (! $reset && $values === []) {
+        if (! $reset && ! $anyone && $values === []) {
             return "**This server's settings**\n" . self::describe($current);
         }
 
         // Nothing is saved unless every value can be.
-        if (($problems = self::problems($values)) !== []) {
+        if (($problems = [...self::problems($values), ...self::roleProblems($interaction, $values, $anyone)]) !== []) {
             return implode("\n", $problems);
         }
 
@@ -140,6 +151,10 @@ final class SettingsCommand extends CommandAbstract implements SuggestsOptions
         }
 
         $settings = [...($reset ? GuildSettings::DEFAULTS : $current), ...$values];
+
+        if ($anyone) {
+            $settings['record_role'] = null;
+        }
 
         if (! $store->save($guildId, $settings, (string) $interaction->user?->id)) {
             return 'The settings could not be saved. Check the bot logs.';
@@ -210,6 +225,34 @@ final class SettingsCommand extends CommandAbstract implements SuggestsOptions
     }
 
     /**
+     * Why the role that may record can't be saved, or that it can't be both set and cleared.
+     *
+     * @param array<string, string> $values By setting.
+     * @return list<string>
+     */
+    private static function roleProblems(Interaction $interaction, array $values, bool $anyone): array
+    {
+        if (! isset($values['record_role'])) {
+            return [];
+        }
+
+        if ($anyone) {
+            return ['Pick a role with record_role, or use record_anyone to let everyone record, not both.'];
+        }
+
+        $role = $values['record_role'];
+        $known = $interaction->guild?->roles;
+
+        // The role everyone has has the server's ID: setting it would let everyone record, which record_anyone says.
+        return match (true) {
+            $role === (string) $interaction->guild_id => ['Everyone has @everyone: use record_anyone to let everyone record.'],
+            preg_match('/^[0-9]{15,25}$/', $role) !== 1 => ['The record role must be a role of this server.'],
+            $known !== null && $known->get('id', $role) === null => ['The record role must be a role of this server.'],
+            default => [],
+        };
+    }
+
+    /**
      * Whether a wake word is one to five spellings that can each be said.
      */
     private static function validSpellings(string $wakeWord): bool
@@ -225,7 +268,7 @@ final class SettingsCommand extends CommandAbstract implements SuggestsOptions
     /**
      * A server's settings as its calls use them, one per line, saying which are the default.
      *
-     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string} $settings
+     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string} $settings
      */
     private static function describe(array $settings): string
     {
@@ -235,6 +278,7 @@ final class SettingsCommand extends CommandAbstract implements SuggestsOptions
             'language' => 'Language: `' . Transcriber::fromEnv($settings['language'])->language . '`',
             'voice' => 'Voice: `' . basename(Speech::fromEnv($settings['voice'])->model, '.onnx') . '`',
             'model' => 'Claude model: `' . Claude::fromEnv($settings['model'])->model . '`',
+            'record_role' => 'Who can use /record and /meet: ' . (($settings['record_role'] ?? null) === null ? 'everyone' : "members with <@&{$settings['record_role']}>"),
         ];
 
         return implode("\n", array_map(

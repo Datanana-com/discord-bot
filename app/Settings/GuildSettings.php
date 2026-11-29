@@ -12,10 +12,10 @@ use Psr\Log\LoggerInterface;
 use Throwable;
 
 /**
- * What each server changed with /settings: its wake word, whisper's language, the Piper voice and
- * the Claude model. One row per server, in the "stats" database from configs/database.php.
+ * What each server changed with /settings: its wake word, whisper's language, the Piper voice, the
+ * Claude model and the role that may use /record and /meet. One row per server, in the "stats" database from configs/database.php.
  *
- * A server's settings are an array of those four, by column name. One it didn't change is null,
+ * A server's settings are an array of those five, by column name. One it didn't change is null,
  * and the .env default is used for it.
  *
  * Settings never get in the way of the bot: when they can't be read, that is logged and a call
@@ -24,7 +24,7 @@ use Throwable;
 final class GuildSettings
 {
     /** The settings of a server that changed nothing. */
-    public const array DEFAULTS = ['wake_word' => null, 'language' => null, 'voice' => null, 'model' => null];
+    public const array DEFAULTS = ['wake_word' => null, 'language' => null, 'voice' => null, 'model' => null, 'record_role' => null];
 
     private bool $tableExists = false;
 
@@ -35,7 +35,7 @@ final class GuildSettings
     /**
      * A server's settings, or null when the settings can't be read.
      *
-     * @return array{wake_word: ?string, language: ?string, voice: ?string, model: ?string}|null
+     * @return array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string}|null
      */
     public function find(string $guildId): ?array
     {
@@ -53,7 +53,7 @@ final class GuildSettings
     /**
      * The settings a call in the server starts with: the .env defaults when they can't be read.
      *
-     * @return array{wake_word: ?string, language: ?string, voice: ?string, model: ?string}
+     * @return array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string}
      */
     public function for(string $guildId): array
     {
@@ -63,7 +63,7 @@ final class GuildSettings
     /**
      * Replaces a server's settings.
      *
-     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string} $settings
+     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string} $settings
      * @param string $userId Who changed them.
      * @return bool Whether they were saved.
      */
@@ -97,8 +97,16 @@ final class GuildSettings
                 $table->string('language')->nullable();
                 $table->string('voice')->nullable();
                 $table->string('model')->nullable();
+                $table->string('record_role')->nullable();
                 $table->string('updated_by');
                 $table->dateTime('updated_at');
+            });
+        }
+
+        // A table made before the role existed gets its column once: nothing else about it changes.
+        if (! $this->tableExists && ! $connection->getSchemaBuilder()->hasColumn('guild_settings', 'record_role')) {
+            $connection->getSchemaBuilder()->table('guild_settings', function (Blueprint $table) {
+                $table->string('record_role')->nullable();
             });
         }
 
