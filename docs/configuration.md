@@ -25,6 +25,10 @@
 | `CLAUDE_LOOKUP_MODEL` | `sonnet` | The model that looks things up in the background, with web search as its only tool: see [Looking things up](lookups.md#looking-things-up). |
 | `CLAUDE_LOOKUP_ADVISOR` | `opus` | The model the one that looks things up must consult (Claude Code's `--advisor`) for a task Claude handed off as hard; any other task is looked up without one. Leave it empty for no advisor: lookups are then faster and use less of your subscription. |
 | `CLAUDE_LOOKUP_AT_ONCE` | `2` | How many tasks are looked up at once, in all calls and chats together; the others wait for a free slot. A number below 1, or one that isn't a number, is the default. |
+| `DM_MESSAGES_PER_MINUTE` | `12` | How many direct messages one person may send in a minute. A message over it is not answered; the person is told once a minute. A number below 1, or one that isn't a number, is the default. |
+| `DM_MESSAGES_PER_DAY` | `400` | How many direct messages one person may send in a day (counted from their first one). Same rules. |
+| `DM_VOICE_MESSAGES_PER_DAY` | `60` | How many of those may be voice messages, which also cost a download and a transcription. Same rules. |
+| `DM_AT_ONCE` | `8` | How many direct messages are being answered at once, from everyone together. Same rules. |
 | `PIPER_BINARY` | `piper` | Path to Piper: the voice of calls when Kokoro isn't installed, and the one that takes over when [Kokoro](voice-calls.md#speaking-with-kokoro) can't speak. |
 | `PIPER_MODEL` | | Path to the Piper voice, e.g. `~/piper/voices/en_US-lessac-medium.onnx`. The other voices in its folder can be chosen with `/settings`. |
 | `KOKORO_BINARY` | `kokoro/kokoro` in this repository, when `kokoro/install.sh` has run | Path to Kokoro's program; its voices are in the `voices` folder next to it. Empty: Kokoro is not used, and calls speak with Piper. |
