@@ -57,6 +57,17 @@ final class Settings
     }
 
     /**
+     * The one person a notice from the Assistant goes to: the only one on the allowlist with role sky and the scope relay.
+     * Null when there is none or more than one: a notice is then held, never sent to a guess. The notice itself names nobody.
+     */
+    public function owner(): ?string
+    {
+        $owners = array_keys(array_filter($this->allowlist, fn (array $entry) => $entry['role'] === 'sky' && in_array('relay', $entry['scopes'], true)));
+
+        return count($owners) === 1 ? (string) $owners[0] : null;
+    }
+
+    /**
      * Whether the person may add to-dos. Unknown until the first copy arrives.
      */
     public function todos(string $userId): bool
