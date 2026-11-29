@@ -30,11 +30,13 @@ trait RecordsCalls
     /**
      * Why a call can't be recorded in the server right now, or null when one can.
      *
-     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string} $settings The server's settings.
+     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string} $settings The server's settings.
      */
     private function recordingProblem(Interaction $interaction, array $settings): ?string
     {
         return match (true) {
+            // First, so that someone who may not record learns nothing about the state of the server's calls.
+            ! $this->mayRecord($interaction, $settings['record_role'] ?? null) => "Starting a recording needs the <@&{$settings['record_role']}> role in this server.",
             VoiceSession::refusesNewCalls() => self::STOPPING,
             VoiceSession::forGuild((string) $interaction->guild_id) !== null => 'I am already recording in this server. Use /stop first.',
             // Discord lets a bot be in one voice channel per server, and joining one takes a while.
@@ -42,6 +44,28 @@ trait RecordsCalls
             $this->discord->voice === null => 'Voice is not available: libdave or ext-ffi could not be loaded. Check the bot logs.',
             default => VoiceSession::missingSetup($settings) ?? $this->optOutsProblem($interaction),
         };
+    }
+
+    /**
+     * Whether whoever used the command may record: everyone may unless the server set a role in /settings, and then
+     * only members who have it. Checked here and not by who is shown the command, as server admins can change that.
+     *
+     * Read from the member Discord sent with the command, by role ID, so it holds without the role being in the bot's cache.
+     * What can't be read counts as not having the role.
+     */
+    private function mayRecord(Interaction $interaction, ?string $role): bool
+    {
+        if ($role === null || $role === '') {
+            return true;
+        }
+
+        try {
+            $roles = $interaction->member?->getRawAttributes()['roles'] ?? [];
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return is_array($roles) && in_array($role, array_map('strval', $roles), true);
     }
 
     /**
@@ -72,7 +96,7 @@ trait RecordsCalls
      * Joins the voice channel and starts recording it.
      *
      * @param Channel|Thread $textChannel Where Claude's answers and the call's summary are posted.
-     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string} $settings The server's settings.
+     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string} $settings The server's settings.
      *
      * @return PromiseInterface<VoiceSession> Rejects with what to tell whoever used the command, when the call couldn't start.
      */

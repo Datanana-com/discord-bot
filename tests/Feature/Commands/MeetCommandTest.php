@@ -8,7 +8,10 @@ use App\Application;
 use App\Commands\Global\MeetCommand;
 use App\Commands\Global\RecordCommand;
 use App\Commands\Global\StopCommand;
+use App\Settings\GuildSettings;
 use App\Support\Shell;
+use App\Voice\MeetCooldown;
+use App\Voice\Participants;
 use App\Voice\Meeting;
 use App\Voice\VoiceSession;
 use Discord\Builders\MessageBuilder;
@@ -627,6 +630,7 @@ final class MeetCommandTest extends CommandTestCase
 
         $this->assertSame([self::MEETING], $this->channels->deleted);
         $this->assertSame(['Could not join the voice channel: Voice client closed.'], $this->updates);
+        $this->assertSame(0, MeetCooldown::take(self::GUILD_ID, '555'), 'The bot could not join: it does not count.');
     }
 
     public function testKeepsTheChannelUntilEveryoneLeftWhenTheRecordingIsStopped(): void
@@ -789,6 +793,7 @@ final class MeetCommandTest extends CommandTestCase
         $this->assertSame(['Could not make the meeting\'s channel: Maximum number of server channels reached (500)'], $this->updates);
         $this->assertSame([], $this->joins);
         $this->assertSame(['Could not make the meeting\'s channel: Maximum number of server channels reached (500)'], $this->loggedProblems());
+        $this->assertSame(0, MeetCooldown::take(self::GUILD_ID, '555'), 'No meeting was made: it does not count.');
     }
 
     public function testRefusesWhileTheBotIsStillJoiningAnotherCall(): void
@@ -815,14 +820,122 @@ final class MeetCommandTest extends CommandTestCase
 
         // Once the bot could not join, nothing is in the way of another meeting.
         $joining->reject(new RuntimeException('Voice client closed.'));
-        $this->meet(['777']);
+        // Alice's first meeting was counted: another person is not held up by it.
+        $this->meet(['777'], userId: '888');
 
         $this->assertCount(2, $this->channels->made);
         $this->assertCount(2, $this->responses);
     }
 
+    public function testOnlyTheRoleTheServerSetMayStartAMeeting(): void
+    {
+        $this->onlyForTheRole();
+        $this->joinsWith(resolve($this->voiceClient($this->channels->channel)));
+
+        $this->meet(['666'], roles: ['4000000000000000009']);
+
+        $this->assertRefused('Starting a recording needs the <@&4000000000000000001> role in this server.');
+        $this->assertSame([], $this->invitations, 'Nobody was invited.');
+    }
+
+    public function testAMemberWithTheRoleTheServerSetMayStartAMeeting(): void
+    {
+        $this->onlyForTheRole();
+        $this->joinsWith(resolve($this->voiceClient($this->channels->channel)));
+
+        $this->meet(['666'], roles: ['4000000000000000001']);
+
+        $this->assertCount(1, $this->channels->made);
+        $this->assertSame([], $this->responses);
+    }
+
+    public function testStartsOneMeetingEveryTenMinutesForEachPerson(): void
+    {
+        $clock = 1000.0;
+        MeetCooldown::reset(function () use (&$clock) {
+            return $clock;
+        });
+        $this->discord->method('joinVoiceChannel')->willReturnOnConsecutiveCalls(
+            resolve($this->voiceClient($this->channels->channel)),
+            resolve($this->voiceClient($this->channels->channel)),
+            (new Deferred())->promise(),
+        );
+
+        $this->meet(['666']);
+        $this->joinsVoice('666');
+        $this->leavesVoice('666');
+        $this->assertCount(1, $this->channels->made);
+        $this->forgetRecordedFolders();
+
+        // Four minutes later, with the first meeting over: Alice has to wait 6 more.
+        $clock += 240;
+        $this->meet(['777']);
+        $this->assertSame([['content' => 'You can start one meeting every 10 minutes. Try again in 6 minutes.', 'ephemeral' => true]], $this->responses);
+        $this->assertCount(1, $this->channels->made, 'No channel was made, nobody was invited.');
+        $this->assertCount(1, $this->invitations);
+        $this->assertSame([['guild' => self::GUILD_ID]], $this->logged('/meet refused: You can start one meeting every 10 minutes. Try again in 6 minutes.'));
+
+        // Somebody else is not held up by it.
+        $this->responses = [];
+        $this->meet(['777'], userId: '888');
+        $this->assertSame([], $this->responses);
+        $this->assertCount(2, $this->channels->made);
+        $this->joinsVoice('777');
+        $this->leavesVoice('777');
+        $this->forgetRecordedFolders();
+
+        // 10 minutes after her first.
+        $clock += 360;
+        $this->meet(['666']);
+        $this->assertSame([], $this->responses);
+        $this->assertCount(3, $this->channels->made);
+
+        // The voices started for the meetings that are still being joined.
+        Shell::stopAll();
+        delay(0.3);
+    }
+
+    public function testAMeetingThatIsRefusedForAnotherReasonDoesNotCountAgainstThePerson(): void
+    {
+        MeetCooldown::reset(fn () => 1000.0);
+
+        // A call is on in the server: the refusal comes first.
+        $channel = $this->voiceChannel();
+        VoiceSession::start($this->voiceClient($channel), $channel, $this->discord);
+        $this->meet(['666']);
+        $this->assertSame('I am already recording in this server. Use /stop first.', $this->responses[0]['content']);
+
+        $this->assertSame(0, MeetCooldown::take(self::GUILD_ID, '555'), 'Alice has not met yet.');
+    }
+
+    public function testSomeoneWhoJoinsTheMeetingIsAddedToWhoWasInTheCall(): void
+    {
+        $this->joinsWith(resolve($this->voiceClient($this->channels->channel)));
+        $this->meet(['666', '777']);
+        $session = VoiceSession::forGuild(self::GUILD_ID);
+        $this->assertNotNull($session);
+
+        // The people invited join after the bot did, and one more than once. A bot, and another channel, are nobody.
+        $this->joinsVoice('666');
+        $this->joinsVoice('666');
+        $this->joinsVoice('1234', bot: true);
+        $this->joinsVoice('888', channel: '300');
+        $this->joinsVoice('777');
+        $this->joinsVoice(self::BOT_ID);
+        $this->leavesVoice('777');
+
+        $this->assertSame(['666', '777'], Participants::read($session->directory), 'Those who were there, also when they left.');
+        $this->assertSame([], $this->loggedProblems());
+    }
+
     public function testAnotherMeetingCanStartOnceOneIsOver(): void
     {
+        // Ten minutes after the first.
+        $clock = 1000.0;
+        MeetCooldown::reset(function () use (&$clock) {
+            return $clock;
+        });
+
         // The bot joins the first meeting, and is still joining the second one.
         $this->discord->method('joinVoiceChannel')->willReturnOnConsecutiveCalls(
             resolve($this->voiceClient($this->channels->channel)),
@@ -831,6 +944,7 @@ final class MeetCommandTest extends CommandTestCase
         $this->meet(['666']);
         $this->joinsVoice('666');
         $this->leavesVoice('666');
+        $clock += 600;
 
         $this->meet(['777']);
 
@@ -920,9 +1034,9 @@ final class MeetCommandTest extends CommandTestCase
      * @param Part|null             $source  The channel or thread she uses it in, when not {@see textChannel()}.
      * @param string|null           $guildId The server she uses it in, or null for a direct message.
      */
-    private function meet(array $people, array $names = [], ?Part $source = null, ?string $guildId = self::GUILD_ID): void
+    private function meet(array $people, array $names = [], ?Part $source = null, ?string $guildId = self::GUILD_ID, array $roles = [], string $userId = '555'): void
     {
-        $alice = (object) ['id' => '555', 'username' => 'alice', 'global_name' => 'Alice'];
+        $alice = (object) ['id' => $userId, 'username' => 'alice', 'global_name' => 'Alice'];
         $names += self::USERS;
         $users = [];
 
@@ -955,7 +1069,7 @@ final class MeetCommandTest extends CommandTestCase
                     ...($guildId === null
                         ? ['user' => $alice]
                         // Alice goes by Alex in the server.
-                        : ['guild_id' => $guildId, 'member' => (object) ['user' => $alice, 'nick' => 'Alex', 'roles' => [], 'permissions' => '2048']]),
+                        : ['guild_id' => $guildId, 'member' => (object) ['user' => $alice, 'nick' => 'Alex', 'roles' => $roles, 'permissions' => '2048']]),
                 ],
                 true,
             ])
@@ -1068,6 +1182,14 @@ final class MeetCommandTest extends CommandTestCase
      *
      * @param bool|null $bot Whether Discord says they are a bot, or null when it doesn't say.
      */
+    /**
+     * The server lets only members with a role start meetings.
+     */
+    private function onlyForTheRole(): void
+    {
+        (new GuildSettings($this->discord->getLogger()))->save(self::GUILD_ID, [...GuildSettings::DEFAULTS, 'record_role' => '4000000000000000001'], '777');
+    }
+
     private function joinsVoice(string $userId, ?string $channel = self::MEETING, ?bool $bot = false, string $guild = self::GUILD_ID): void
     {
         $this->voiceState($userId, $channel, $bot, $guild);
@@ -1092,6 +1214,17 @@ final class MeetCommandTest extends CommandTestCase
     private function leavesVoice(string $userId, string $guild = self::GUILD_ID): void
     {
         $this->joinsVoice($userId, channel: null, guild: $guild);
+    }
+
+    /**
+     * Calls started in the same second share a folder: the ones that are over are cleared.
+     */
+    private function forgetRecordedFolders(): void
+    {
+        foreach (glob("{$this->recordings}/" . self::GUILD_ID . '/*') ?: [] as $folder) {
+            array_map('unlink', glob("{$folder}/*") ?: []);
+            rmdir($folder);
+        }
     }
 
     private function joinsWith(PromiseInterface $promise): void

@@ -7,6 +7,7 @@ namespace App\Commands\Global;
 use App\CommandAbstract;
 use App\Commands\RecordsCalls;
 use App\Settings\GuildSettings;
+use App\Voice\MeetCooldown;
 use App\Voice\Meeting;
 use App\Voice\VoiceSession;
 use Discord\Builders\MessageBuilder;
@@ -65,14 +66,27 @@ final class MeetCommand extends CommandAbstract
             return $this->refuse($interaction, '/meet', $problem);
         }
 
+        // Counted once the meeting is allowed: a refusal above costs nothing. Only the people invited are pinged, so this is what limits it.
+        $guildId = (string) $interaction->guild_id;
+        $userId = (string) $interaction->user?->id;
+        $wait = MeetCooldown::take($guildId, $userId);
+
+        if ($wait > 0) {
+            $minutes = (int) ceil($wait / 60);
+
+            return $this->refuse($interaction, '/meet', 'You can start one meeting every ' . (MeetCooldown::SECONDS / 60) . " minutes. Try again in {$minutes} " . ($minutes === 1 ? 'minute' : 'minutes') . '.');
+        }
+
         $invited = $this->invited($interaction);
 
         // Making the channel and joining it can take longer than the 3 seconds Discord waits for a response.
         return $this->starting($interaction, fn () => $interaction->acknowledgeWithResponse()
             ->then(fn () => $guild->channels->save($guild->channels->create($this->channel($interaction, $guild, $invited))))
             ->then(
-                fn (Channel $channel) => $this->meet($interaction, $guild, $channel, $invited, $settings),
-                function (Throwable $e) use ($interaction) {
+                fn (Channel $channel) => $this->meet($interaction, $guild, $channel, $invited, $settings, $guildId, $userId),
+                function (Throwable $e) use ($interaction, $guildId, $userId) {
+                    // No meeting was made, so it does not count against the person.
+                    MeetCooldown::release($guildId, $userId);
                     $this->log->error('Could not make the meeting\'s channel: ' . $e->getMessage(), ['guild' => $interaction->guild_id]);
 
                     return $interaction->updateOriginalResponse(MessageBuilder::new()->setContent(
@@ -88,9 +102,9 @@ final class MeetCommand extends CommandAbstract
      * Joins the meeting's channel, records it and tells the people invited.
      *
      * @param list<string> $invited
-     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string} $settings
+     * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string} $settings
      */
-    private function meet(Interaction $interaction, Guild $guild, Channel $channel, array $invited, array $settings)
+    private function meet(Interaction $interaction, Guild $guild, Channel $channel, array $invited, array $settings, string $guildId, string $userId)
     {
         // From now on: the people invited can already see the channel, and join it before the bot has.
         $meeting = Meeting::open($channel, $guild, $this->discord, count($invited));
@@ -120,9 +134,10 @@ final class MeetCommand extends CommandAbstract
                             ->setAllowedMentions(['parse' => [], 'users' => $invited])
                     ));
             },
-            function (Throwable $e) use ($interaction, $meeting) {
-                // A channel nobody can meet in is not left behind.
+            function (Throwable $e) use ($interaction, $meeting, $guildId, $userId) {
+                // A channel nobody can meet in is not left behind, and the meeting does not count against the person.
                 $meeting->end();
+                MeetCooldown::release($guildId, $userId);
 
                 return $interaction->updateOriginalResponse(MessageBuilder::new()->setContent($e->getMessage()));
             },

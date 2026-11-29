@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Analytics\Usage;
 use App\Privacy\OptOuts;
+use App\Voice\Participants;
 use App\Voice\VoiceSession;
 use Illuminate\Database\Capsule\Manager as DB;
 
@@ -37,7 +38,7 @@ final class VoiceOptOutTest extends VoiceTestCase
 
         // The call's folder has her recording and nothing of Bob.
         $this->assertSame(
-            ['555-1.wav', 'claude-2.ogg', 'summary.md', 'transcript.txt', 'utterances'],
+            ['555-1.wav', 'claude-2.ogg', 'participants.txt', 'summary.md', 'transcript.txt', 'utterances'],
             array_map(basename(...), glob("{$session->directory}/*")),
         );
         $this->assertWavDuration(1.0, "{$session->directory}/555-1.wav");
@@ -78,7 +79,8 @@ final class VoiceOptOutTest extends VoiceTestCase
         $this->assertFileDoesNotExist("{$session->directory}/666-1.wav");
         $this->speak($vc, ssrc: 2, userId: '666', seconds: 0.5);
         await($session->stop());
-        $this->assertSame(["{$session->directory}/utterances"], glob("{$session->directory}/*"));
+        $this->assertSame(["{$session->directory}/participants.txt", "{$session->directory}/utterances"], glob("{$session->directory}/*"));
+        $this->assertSame([], Participants::read($session->directory), 'He is not on the list of who was in the call.');
         $this->assertSame([], $this->loggedProblems());
     }
 
@@ -122,7 +124,7 @@ final class VoiceOptOutTest extends VoiceTestCase
         $this->assertSame('', $this->transcript($session));
         $this->assertFileDoesNotExist($this->claudeLog, 'There was nothing to summarize.');
         $this->assertSame([], $this->sent);
-        $this->assertSame(["{$session->directory}/utterances"], glob("{$session->directory}/*"), 'His recording is deleted too.');
+        $this->assertSame(["{$session->directory}/participants.txt", "{$session->directory}/utterances"], glob("{$session->directory}/*"), 'His recording is deleted too.');
         $this->assertSame([], $this->loggedProblems());
     }
 

@@ -460,6 +460,63 @@ final class VoiceSession
     }
 
     /**
+     * Someone is in the channel of the call in progress, or was already: they are added to who was in the call.
+     *
+     * @param string|null $userId Who it is.
+     * @param bool $bot Whether Discord says it is a bot.
+     */
+    public static function sawInChannel(string $guildId, ?string $channelId, ?string $userId, bool $bot): void
+    {
+        $session = self::$sessions[$guildId] ?? null;
+
+        if ($session === null || $userId === null || $bot || $channelId === null || (string) $session->vc->channel->id !== $channelId || $userId === (string) $session->discord->id) {
+            return;
+        }
+
+        $session->addParticipant($userId);
+    }
+
+    /**
+     * The people in a voice channel, other than bots and the bot itself.
+     *
+     * @return list<string>
+     */
+    private static function peopleIn(Channel $channel, string $botId): array
+    {
+        $people = [];
+
+        foreach ($channel->guild?->voice_states ?? [] as $state) {
+            if ((string) $state->channel_id === (string) $channel->id && (string) $state->user_id !== $botId && ! $state->user?->bot) {
+                $people[] = (string) $state->user_id;
+            }
+        }
+
+        return $people;
+    }
+
+    private function forgetParticipant(string $userId): void
+    {
+        try {
+            Participants::remove($this->directory, $userId);
+        } catch (Throwable $e) {
+            $this->log('warning', 'Could not remove someone from who was in the call: ' . $e->getMessage());
+        }
+    }
+
+    private function addParticipant(string $userId): void
+    {
+        if (isset($this->optedOut[$userId])) {
+            return;
+        }
+
+        try {
+            Participants::add($this->directory, $userId);
+        } catch (Throwable $e) {
+            $this->log('warning', 'Could not add someone to who was in the call: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Whether a call is about to start in the server: forGuild() only knows a call once the bot has joined its channel.
      */
     public static function isStarting(string $guildId): bool
@@ -570,6 +627,12 @@ final class VoiceSession
             date('Y-m-d_H-i-s'),
         );
         mkdir($directory, 0755, true);
+        // Who is in the channel now, before anything is recorded: /recall only answers a person from the calls they were in.
+        // Not whoever opted out: nothing of them is kept.
+        Participants::start($directory, array_values(array_filter(
+            self::peopleIn($vc->channel, (string) $discord->id),
+            fn (string $id) => ! isset($optedOut[$id]),
+        )));
         $wakeWord = $settings['wake_word'] ?? self::defaultWakeWord();
 
         $session = new self(
@@ -629,6 +692,8 @@ final class VoiceSession
     {
         foreach (self::$unfinished as $session) {
             $session->optedOut[$userId] = true;
+            // Nothing of them is kept, not even that they were in the call.
+            $session->forgetParticipant($userId);
             // What they say next is nobody's question, whatever they said before.
             unset($session->called[$userId]);
             // Their memory is no longer used for anyone, whatever they agreed to before.
@@ -1030,6 +1095,8 @@ final class VoiceSession
             }
 
             $this->speakers[$userId] = true;
+            // Whoever is recorded was in the call, also when the voice state that said so was missed.
+            $this->addParticipant($userId);
             $this->log('info', 'Recording a speaker', ['user' => $userId]);
 
             if ($stream === null) {
