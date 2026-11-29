@@ -100,8 +100,9 @@ trait ChatsInDirectMessages
      * @param string|null $guildId The server the message was sent in, or null for a direct message.
      * @param object|null $attachment The message's attachment. A message with one is a voice message, as Discord sends them.
      * @param string|null $id The message's ID, to have Discord deliver the same message twice.
+     * @param list<object> $attachments The attachments of a message that is not a voice message, such as pictures.
      */
-    protected function write(string $content, string $userId = '555', string $name = 'Alice', bool $bot = false, ?string $guildId = null, ?object $attachment = null, ?string $id = null, ?string $webhookId = null): void
+    protected function write(string $content, string $userId = '555', string $name = 'Alice', bool $bot = false, ?string $guildId = null, ?object $attachment = null, ?string $id = null, ?string $webhookId = null, array $attachments = []): void
     {
         $author = (object) ['id' => $userId, 'displayname' => $name, 'bot' => $bot];
         $channel = $this->dm($userId);
@@ -121,7 +122,7 @@ trait ChatsInDirectMessages
             'channel' => $channel,
             'channel_id' => "dm-{$userId}",
             'flags' => $attachment === null ? 0 : Message::FLAG_IS_VOICE_MESSAGE,
-            'attachments' => $attachment === null ? [] : [$attachment],
+            'attachments' => $attachment === null ? $attachments : [$attachment],
             default => null,
         };
         $message->method('__get')->willReturnCallback($attributes);

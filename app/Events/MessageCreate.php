@@ -33,18 +33,20 @@ final class MessageCreate extends EventAbstract
             return;
         }
 
-        // Neither are messages without text, such as a lone attachment, unless it is a voice message.
-        // The console is still told it came, so that its history shows every DM.
-        if ($message->content === '' && ! VoiceMessage::isOne($message)) {
+        $relay = Link::for($discord)?->relay;
+        $relays = $relay !== null && $relay->wants((string) $message->author->id);
+
+        // Neither are messages without text, such as a lone attachment, unless it is a voice message, or the
+        // person's messages go to the Assistant, which takes pictures. The console is still told it came, so that
+        // its history shows every DM.
+        if ($message->content === '' && ! VoiceMessage::isOne($message) && ! ($relays && count($message->attachments ?? []) > 0)) {
             DmEvents::fromEnv(fn (string $level, string $text) => $discord->getLogger()->log($level, $text, ['user' => (string) $message->author->id]))
                 ->report(DirectChat::event($message, false, 0, 'ignored', 'no text in message'));
 
             return;
         }
 
-        $relay = Link::for($discord)?->relay;
-
-        if ($relay !== null && $relay->wants((string) $message->author->id)) {
+        if ($relays) {
             $chat = Relay::chatText($message);
 
             if ($chat === null) {

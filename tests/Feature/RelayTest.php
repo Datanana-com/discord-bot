@@ -182,6 +182,7 @@ final class RelayTest extends VoiceTestCase
 
         // It is a reply to the message, and Claude was not asked.
         $this->assertSame('1100000000000000001', $this->sentReferences[0]['message_id']);
+        $this->assertSame([], $this->logged('Relayed pictures'), 'A message with no pictures says nothing about pictures.');
         $this->assertFileDoesNotExist($this->claudeLog);
         $this->assertSame([], $this->calls('/hmac/dm-events'), 'A relayed DM is not a chat the console is told about.');
         $this->assertSame([], $this->loggedProblems());
@@ -887,5 +888,256 @@ final class RelayTest extends VoiceTestCase
 
         $this->assertTrue($link->relay->wants('555'));
         $this->assertStringContainsString('the answer is not settings', $this->loggedProblems()[0]);
+    }
+
+    private const string PICTURE_URL = 'https://cdn.discordapp.com/attachments/1/2/picture.png?ex=abc&hm=def';
+
+    private static function picture(string $name = 'picture.png', string $type = 'image/png', int $size = 12345, ?string $url = null): object
+    {
+        return (object) ['url' => $url ?? "https://cdn.discordapp.com/attachments/1/2/{$name}?ex=abc&hm=def", 'content_type' => $type, 'size' => $size, 'filename' => $name];
+    }
+
+    public function testRelaysPicturesAsWhereToFetchThemAndNeverFetchesThemItself(): void
+    {
+        $this->connect();
+
+        $this->write(self::SAID, attachments: [self::picture('a.png'), self::picture('b.jpg', 'image/jpeg', 50)]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame([[
+            'discord_message_id' => '1100000000000000001',
+            'author_id' => '555',
+            'text' => self::SAID,
+            'voice' => false,
+            'images' => [
+                ['url' => 'https://cdn.discordapp.com/attachments/1/2/a.png?ex=abc&hm=def', 'size' => 12345, 'content_type' => 'image/png'],
+                ['url' => 'https://cdn.discordapp.com/attachments/1/2/b.jpg?ex=abc&hm=def', 'size' => 50, 'content_type' => 'image/jpeg'],
+            ],
+        ]], $this->relayed(), 'Only where to fetch them, never their file names.');
+        $this->assertSame([], $this->cdn->requests, 'The console fetches them, the bot does not.');
+        $this->assertSame(['user' => '555', 'images' => 2, 'rejected' => 0], array_intersect_key($this->logged('Relayed pictures')[0], ['user' => 1, 'images' => 1, 'rejected' => 1]));
+        $logged = json_encode(array_map(fn ($record) => [$record->message, $record->context], $this->logs->getRecords()), JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('cdn.discordapp.com', $logged, 'No link in the logs: it is signed.');
+        $this->assertSame([], $this->loggedProblems());
+    }
+
+    public function testRelaysAMessageWithPicturesAndNoText(): void
+    {
+        $this->connect();
+
+        $this->write('', attachments: [self::picture()]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame('', $this->relayed()[0]['text']);
+        $this->assertCount(1, $this->relayed()[0]['images']);
+    }
+
+    public function testASendWithoutAcceptedPicturesHasNoPicturesInIt(): void
+    {
+        $this->connect();
+
+        $this->write(self::SAID, attachments: [self::picture('notes.pdf', 'application/pdf')]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertArrayNotHasKey('images', $this->relayed()[0], 'What the console took before is what it gets.');
+        $this->assertSame(["Image 1 was not sent: it is not a PNG, JPEG, WebP or GIF.\n" . self::ACK], $this->sent);
+    }
+
+    /**
+     * @return array<string, array{0: object, 1: string}>
+     */
+    public static function refusedPictures(): array
+    {
+        return [
+            'a vector image' => [self::picture('x.svg', 'image/svg+xml'), 'it is not a PNG, JPEG, WebP or GIF.'],
+            'a page' => [self::picture('x.png', 'text/html'), 'it is not a PNG, JPEG, WebP or GIF.'],
+            'no type at all' => [(object) ['url' => self::PICTURE_URL, 'size' => 5], 'it is not a PNG, JPEG, WebP or GIF.'],
+            'a type with a parameter' => [self::picture('x.png', 'image/png; charset=utf-8'), 'it is not a PNG, JPEG, WebP or GIF.'],
+            'over 10 MB' => [self::picture('x.png', 'image/png', 10 * 1024 * 1024 + 1), 'it is bigger than 10 MB.'],
+            'no size' => [(object) ['url' => self::PICTURE_URL, 'content_type' => 'image/png'], 'its size is not known.'],
+            'another host' => [self::picture(url: 'https://evil.example.com/a.png'), 'it does not come from Discord.'],
+            'a host that only starts like Discord\'s' => [self::picture(url: 'https://cdn.discordapp.com.evil.example/a.png'), 'it does not come from Discord.'],
+            'plain http' => [self::picture(url: 'http://cdn.discordapp.com/a.png'), 'it does not come from Discord.'],
+        ];
+    }
+
+    #[DataProvider('refusedPictures')]
+    public function testSaysWhyAPictureIsNotSentAndSendsNothingWhenItWasAllThereWas(object $picture, string $reason): void
+    {
+        $this->connect();
+
+        $this->write('', attachments: [$picture]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the notice');
+
+        $this->assertSame(["Image 1 was not sent: {$reason}\n" . self::NOT_SENT], $this->sent);
+        $this->assertSame([], $this->relayed());
+        $this->assertSame([['user' => '555', 'images' => 0, 'rejected' => 1]], array_map(fn (array $context) => array_intersect_key($context, ['user' => 1, 'images' => 1, 'rejected' => 1]), $this->logged('Relayed pictures')));
+    }
+
+    #[DataProvider('refusedPictures')]
+    public function testTheTextStillGoesWhenItsPictureIsRefused(object $picture, string $reason): void
+    {
+        $this->connect();
+
+        $this->write(self::SAID, attachments: [$picture]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertSame(["Image 1 was not sent: {$reason}\n" . self::ACK], $this->sent);
+        $this->assertSame(self::SAID, $this->relayed()[0]['text']);
+        $this->assertArrayNotHasKey('images', $this->relayed()[0]);
+    }
+
+    public function testNamesEachPictureThatIsNotSentAndSendsTheOthers(): void
+    {
+        $this->connect();
+
+        $this->write('look', attachments: [self::picture('a.png'), self::picture('b.svg', 'image/svg+xml'), self::picture('c.png'), self::picture('d.png', size: 11 * 1024 * 1024)]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertSame(["Image 2 was not sent: it is not a PNG, JPEG, WebP or GIF.\nImage 4 was not sent: it is bigger than 10 MB.\n" . self::ACK], $this->sent);
+        $this->assertSame(['a.png', 'c.png'], array_map(fn (array $image) => basename(parse_url($image['url'], PHP_URL_PATH)), $this->relayed()[0]['images']));
+    }
+
+    public function testSendsNoMoreThanEightPicturesAndSaysSoForTheRest(): void
+    {
+        $this->connect();
+
+        $this->write('', attachments: array_map(fn (int $i) => self::picture("p{$i}.png"), range(1, 10)));
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertCount(8, $this->relayed()[0]['images']);
+        $this->assertSame(["Image 9 was not sent: only 8 pictures go in one message.\nImage 10 was not sent: only 8 pictures go in one message.\n" . self::ACK], $this->sent);
+    }
+
+    public function testSendsExactlyTheLimitsAndAcceptsEveryAllowedType(): void
+    {
+        $this->connect();
+
+        $this->write('', attachments: [self::picture('a', 'image/png', 10 * 1024 * 1024), self::picture('b', 'image/jpeg', 1), self::picture('c', 'image/webp'), self::picture('d', 'image/gif'), self::picture('e', 'IMAGE/PNG')]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/png'], array_column($this->relayed()[0]['images'], 'content_type'));
+    }
+
+    public function testAVoiceMessageIsNotAPicture(): void
+    {
+        $this->connect();
+
+        $this->writeVoice();
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertArrayNotHasKey('images', $this->relayed()[0], 'The audio of a voice message is not a picture.');
+    }
+
+    public function testAMessageWithNothingButAFileIsStillIgnoredForSomeoneWhoCannotRelay(): void
+    {
+        $this->connectWith(self::settings(relay: false));
+
+        $this->write('', attachments: [self::picture()]);
+        delay(0.3);
+
+        $this->assertSame([], $this->relayed());
+        $this->assertSame([], $this->sent, 'As before: no relay, no chat.');
+        $this->assertFileDoesNotExist($this->claudeLog);
+    }
+
+    public function testTheTextStillGoesToAConsoleThatDoesNotTakePicturesYet(): void
+    {
+        $this->connect();
+        $answers = [];
+        $this->console->response = function (ServerRequestInterface $request) use (&$answers) {
+            if ($request->getRequestTarget() === '/hmac/relays') {
+                $body = json_decode((string) $request->getBody(), true);
+                $answers[] = $body;
+
+                return isset($body['images']) ? self::json(400, ['error' => 'unknown field: images', 'code' => 'bad_request']) : self::json(200, ['ok' => true, 'relay_id' => 7, 'state' => 'received', 'duplicate' => false]);
+            }
+
+            return $this->route($request);
+        };
+
+        $this->write(self::SAID, attachments: [self::picture()]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the notice');
+
+        $this->assertSame(["The console does not take pictures yet. So only the text was sent.\n" . self::ACK], $this->sent);
+        $this->assertCount(2, $answers);
+        $this->assertArrayNotHasKey('images', $answers[1]);
+        $this->assertSame(self::SAID, $answers[1]['text']);
+    }
+
+    public function testSendsNothingToAConsoleThatDoesNotTakePicturesWhenThereWasNoText(): void
+    {
+        $this->connect();
+        $this->relayAnswer = [400, ['error' => 'unknown field: images', 'code' => 'bad_request']];
+
+        $this->write('', attachments: [self::picture()]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the notice');
+
+        $this->assertSame(['The console does not take pictures yet. ' . self::NOT_SENT], $this->sent);
+        $this->assertCount(1, $this->relayed(), 'Not asked again: there is nothing to send without them.');
+    }
+
+    public function testPostsWhatTheConsoleSaysAboutPicturesItDroppedBeforeTheAnswer(): void
+    {
+        $link = $this->connect();
+        $this->pending = [$this->answered(['reply' => 'Seen.', 'image_notes' => ['Image 2 was not sent: it is not a PNG, JPEG, WebP or GIF.']])];
+
+        await($link->relay->deliver());
+
+        $this->assertSame(["Image 2 was not sent: it is not a PNG, JPEG, WebP or GIF.\nSeen."], $this->sent);
+    }
+
+    public function testPostsThoseNotesWithANoticeToo(): void
+    {
+        $link = $this->connect();
+        $this->pending = [$this->answered(['state' => 'failed', 'reply' => null, 'notice' => 'No image could be used. Nothing was sent to the Assistant.', 'image_notes' => ['Image 1 was not sent: it could not be downloaded.']])];
+
+        await($link->relay->deliver());
+
+        $this->assertSame(["Image 1 was not sent: it could not be downloaded.\nNo image could be used. Nothing was sent to the Assistant."], $this->sent);
+    }
+
+    public function testKeepsOnlyTextAmongTheNotes(): void
+    {
+        $link = $this->connect();
+        $this->pending = [$this->answered(['reply' => 'Seen.', 'image_notes' => [['x' => 1], 5, '', 'ok']])];
+
+        await($link->relay->deliver());
+
+        $this->assertSame(["ok\nSeen."], $this->sent, 'An old console has no notes, a strange one has nothing the bot trusts.');
+    }
+
+    public function testPostsAtMostEightNotesOfAtMostTwoHundredCharacters(): void
+    {
+        $link = $this->connect();
+        $notes = array_map(fn (int $n) => $n === 1 ? str_repeat('x', 300) : "note {$n}", range(1, 12));
+        $this->pending = [$this->answered(['reply' => 'Seen.', 'image_notes' => $notes])];
+
+        await($link->relay->deliver());
+
+        $this->assertSame([str_repeat('x', 200) . "
+note 2
+note 3
+note 4
+note 5
+note 6
+note 7
+note 8
+Seen."], $this->sent);
+    }
+
+    public function testAnotherRefusalOfAMessageWithPicturesIsTheOrdinaryRefusal(): void
+    {
+        $this->connect();
+        $this->relayAnswer = [400, ['error' => 'bad image url', 'code' => 'bad_request']];
+
+        $this->write(self::SAID, attachments: [self::picture()]);
+        $this->waitUntil(fn () => $this->sent !== [], 'the notice');
+
+        $this->assertSame(['The console refused that message. ' . self::NOT_SENT], $this->sent);
+        $this->assertCount(1, $this->relayed(), 'Not asked again.');
     }
 }
