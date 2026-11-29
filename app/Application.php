@@ -20,6 +20,8 @@ use App\Voice\VoiceSession;
 use App\Support\Shell;
 use Illuminate\Support\Str;
 use App\Support\GuardedLoop;
+use App\Support\GuildAllowlist;
+use Discord\Parts\Guild\Guild;
 use Psr\Log\LoggerInterface;
 use Discord\WebSockets\Event;
 use React\Promise\PromiseInterface;
@@ -114,6 +116,7 @@ final class Application
 
                 // Deletes old recordings now and every hour, when RECORDINGS_RETENTION_DAYS is set.
                 Retention::fromEnv($discord->getLogger())?->start($discord->getLoop());
+                $this->leaveUnlistedGuilds($discord);
                 // The bot console: its settings, the Assistant's answers to post and the requests' status changes.
                 Link::for($discord)?->start();
                 // And what calls the bot didn't get to end, as when it crashed, left in the temp folder.
@@ -130,6 +133,50 @@ final class Application
 
             }
         );
+    }
+
+    /**
+     * Leaves the servers that ALLOWED_GUILDS leaves out, now and whenever the bot is added to one. Nothing is left
+     * without a list, and nothing at all when the list names none of the servers the bot is in: that is a mistake in
+     * the list, not a wish to be in no server.
+     */
+    private function leaveUnlistedGuilds(Discord $discord): void
+    {
+        $allowed = GuildAllowlist::fromEnv();
+
+        if (! $allowed->isSet()) {
+            return;
+        }
+
+        $guilds = [];
+
+        foreach ($discord->guilds as $guild) {
+            $guilds[] = $guild;
+        }
+
+        $listed = array_filter($guilds, fn (Guild $guild) => $allowed->allows((string) $guild->id));
+        $discord->getLogger()->info('Only working in the servers listed in ALLOWED_GUILDS', ['listed' => $allowed->count(), 'in' => count($guilds), 'inListed' => count($listed)]);
+
+        if ($listed === []) {
+            $discord->getLogger()->warning('None of the servers the bot is in is in ALLOWED_GUILDS: leaving none of them');
+        } else {
+            foreach (array_diff_key($guilds, $listed) as $guild) {
+                $this->leaveGuild($guild);
+            }
+        }
+
+        // Added to one later: the servers the bot was in when it started are all known by now.
+        $discord->on(Event::GUILD_CREATE, function (Guild $guild) use ($allowed) {
+            if (! $allowed->allows((string) $guild->id)) {
+                $this->leaveGuild($guild);
+            }
+        });
+    }
+
+    private function leaveGuild(Guild $guild): void
+    {
+        $this->log->info('Leaving a server that is not in ALLOWED_GUILDS', ['guild' => (string) $guild->id]);
+        $guild->leave()->catch(fn (Throwable $e) => $this->log->warning('Could not leave a server: ' . $e->getMessage(), ['guild' => (string) $guild->id]));
     }
 
     /**
@@ -405,6 +452,14 @@ final class Application
             $commands[$commandName] = $command;
 
             $this->discord->listenCommand($commandName, function (Interaction $interaction) use ($commandName, $commandClass) {
+                if (! GuildAllowlist::fromEnv()->allows($interaction->guild_id === null ? null : (string) $interaction->guild_id)) {
+                    $this->log->info("/{$commandName} refused: the server is not in ALLOWED_GUILDS", ['guild' => $interaction->guild_id]);
+                    $interaction->respondWithMessage(MessageBuilder::new()->setContent('The bot does not work in this server.'), ephemeral: true)
+                        ->catch(fn (Throwable $e) => $this->log->warning('Could not answer a command from a server that is not allowed: ' . $e->getMessage()));
+
+                    return;
+                }
+
                 $this->log->info("/{$commandName} used", [
                     'guild' => $interaction->guild_id,
                     'channel' => $interaction->channel_id,

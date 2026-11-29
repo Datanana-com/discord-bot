@@ -17,6 +17,7 @@ use Discord\Discord;
 use Discord\Parts\Application\Command\Command;
 use Discord\Parts\Application\Command\Option;
 use Discord\Parts\Channel\Message;
+use Discord\Parts\Guild\Guild;
 use Discord\Parts\Interactions\Interaction;
 use Discord\Parts\Interactions\Request\Option as RequestOption;
 use Discord\Helpers\RegisteredCommand;
@@ -34,6 +35,7 @@ use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
 use Tests\Fixtures\Events\RecordingEvent;
+use Throwable;
 use TypeError;
 
 use function React\Promise\reject;
@@ -71,13 +73,13 @@ final class ApplicationTest extends TestCase
         // No recordings are deleted when the bot is ready, unless a test asks for it.
         // env() also reads the process's own environment, which a shell can set.
         putenv('BOT_REMOVE_OLD_COMMANDS');
-        unset($_ENV['BOT_SLASH_COMMANDS'], $_SERVER['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_SERVER['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_SERVER['RECORDINGS_RETENTION_DAYS']);
+        unset($_ENV['ALLOWED_GUILDS'], $_SERVER['ALLOWED_GUILDS'], $_ENV['BOT_SLASH_COMMANDS'], $_SERVER['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_SERVER['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_SERVER['RECORDINGS_RETENTION_DAYS']);
     }
 
     protected function tearDown(): void
     {
         Loop::set($this->loop);
-        unset($_ENV['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_ENV['RECORDINGS_PATH']);
+        unset($_ENV['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_ENV['RECORDINGS_PATH'], $_ENV['ALLOWED_GUILDS']);
 
         if ($this->originalRecordingsPath !== null) {
             $_ENV['RECORDINGS_PATH'] = $this->originalRecordingsPath;
@@ -166,6 +168,103 @@ final class ApplicationTest extends TestCase
         $this->assertSame($app->discord, $readyWith);
         $this->assertContains('Bot is ready!', $this->logged());
         $this->assertContains('Slash commands are disabled.', $this->logged());
+    }
+
+    public function testStaysInEveryServerWithoutAList(): void
+    {
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100', '200'], $left);
+
+        $app->discord->emit('init', [$app->discord]);
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('300', $left)]);
+
+        $this->assertSame([], $left);
+        $this->assertNotContains('Only working in the servers listed in ALLOWED_GUILDS', $this->logged());
+    }
+
+    public function testLeavesTheServersNotInTheListWhenReadyAndWhenAddedToOneLater(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100, 300';
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100', '200', '300', '400'], $left);
+
+        $app->discord->emit('init', [$app->discord]);
+
+        $this->assertSame(['200', '400'], $left);
+        $this->assertContains(['Only working in the servers listed in ALLOWED_GUILDS', ['listed' => 2, 'in' => 4, 'inListed' => 2]], $this->loggedWithContext());
+        $this->assertContains(['Leaving a server that is not in ALLOWED_GUILDS', ['guild' => '200']], $this->loggedWithContext());
+
+        // Added to one later on: that one too, unless it is listed.
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('300', $left)]);
+        $this->assertSame(['200', '400'], $left);
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('500', $left)]);
+        $this->assertSame(['200', '400', '500'], $left);
+    }
+
+    public function testLeavesNoServerWhenTheListHasNoneOfThem(): void
+    {
+        // A list that doesn't match anything is a mistake in the list: leaving every server for it would be worse.
+        $_ENV['ALLOWED_GUILDS'] = '999';
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100', '200'], $left);
+
+        $app->discord->emit('init', [$app->discord]);
+
+        $this->assertSame([], $left);
+        $this->assertContains('None of the servers the bot is in is in ALLOWED_GUILDS: leaving none of them', $this->logged());
+
+        // The ones it is added to from now on are still left.
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('300', $left)]);
+        $this->assertSame(['300'], $left);
+    }
+
+    public function testLogsAServerItCouldNotLeaveAndGoesOn(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        $app = $this->app();
+        $left = [];
+        $this->addGuild($app, $this->guild('100', $left));
+        $this->addGuild($app, $this->guild('200', $left, new RuntimeException('Missing access')));
+        $this->addGuild($app, $this->guild('300', $left));
+
+        $app->discord->emit('init', [$app->discord]);
+
+        $this->assertSame(['200', '300'], $left);
+        $this->assertContains(['Could not leave a server: Missing access', ['guild' => '200']], $this->loggedWithContext());
+    }
+
+    public function testRefusesACommandFromAServerNotInTheList(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        [$app, $commands] = $this->appWithCommands();
+        $app->prepareCommandClasses();
+
+        ($commands->listeners['unshare'])($this->interaction(guildId: '200'));
+
+        $this->assertSame([['The bot does not work in this server.', true]], $this->replies);
+        $this->assertContains(['/unshare refused: the server is not in ALLOWED_GUILDS', ['guild' => '200']], $this->loggedWithContext());
+        $this->assertNotContains('/unshare used', $this->logged());
+
+        // It goes on being refused, and a reply that cannot be sent is logged.
+        $this->replies = [];
+        ($commands->listeners['unshare'])($this->interaction(first: fn () => reject(new RuntimeException('Unknown interaction')), guildId: '200'));
+        $this->assertContains('Could not answer a command from a server that is not allowed: Unknown interaction', $this->logged());
+    }
+
+    public function testHandsACommandFromAListedServerOrOutsideOfOneToItsClass(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        [$app, $commands] = $this->appWithCommands();
+        $app->prepareCommandClasses();
+
+        ($commands->listeners['unshare'])($this->interaction());
+        ($commands->listeners['unshare'])($this->interaction(guildId: null));
+
+        $this->assertCount(2, array_keys($this->logged(), '/unshare used', true));
+        $this->assertNotContains('The bot does not work in this server.', array_column($this->replies, 0));
     }
 
     public function testDeletesOldRecordingsWhenTheBotIsReadyThenEveryHour(): void
@@ -801,14 +900,14 @@ final class ApplicationTest extends TestCase
      * @param (Closure(): mixed)|null $second What the next one does, likewise.
      * @param bool $responded Whether Discord already has a reply to it.
      */
-    private function interaction(?Closure $first = null, ?Closure $second = null, bool $responded = false): Interaction
+    private function interaction(?Closure $first = null, ?Closure $second = null, bool $responded = false, ?string $guildId = '100'): Interaction
     {
         $interaction = static::getStubBuilder(Interaction::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['__get', 'isResponded', 'respondWithMessage', 'updateOriginalResponse'])
             ->getStub();
         $interaction->method('__get')->willReturnCallback(fn (string $name) => match ($name) {
-            'guild_id' => '100',
+            'guild_id' => $guildId,
             'channel_id' => '200',
             'user' => (object) ['id' => '555'],
             default => null,
@@ -837,6 +936,43 @@ final class ApplicationTest extends TestCase
         $interaction->method('updateOriginalResponse')->willReturnCallback(fn (MessageBuilder $message) => $reply($this->edits, $message));
 
         return $interaction;
+    }
+
+    /**
+     * Makes the bot a member of the servers with the given IDs.
+     *
+     * @param list<string> $ids
+     * @param list<string> &$left Collects the IDs of the servers the bot leaves, in the order it does.
+     */
+    private function serversIn(Application $app, array $ids, array &$left): void
+    {
+        foreach ($ids as $id) {
+            $this->addGuild($app, $this->guild($id, $left));
+        }
+    }
+
+    private function addGuild(Application $app, Guild $guild): void
+    {
+        $app->discord->guilds->push($guild);
+    }
+
+    /**
+     * A server the bot is in. Leaving it is only noted, in $left, which the test reads after the bot did.
+     *
+     * @param list<string> &$left
+     */
+    private function guild(string $id, array &$left, ?Throwable $cannotLeave = null): Guild
+    {
+        $guild = static::getStubBuilder(Guild::class)->disableOriginalConstructor()->onlyMethods(['__get', '__isset', 'leave'])->getStub();
+        $guild->method('__get')->willReturnCallback(fn (string $name) => $name === 'id' ? $id : null);
+        $guild->method('__isset')->willReturnCallback(fn (string $name) => $name === 'id');
+        $guild->method('leave')->willReturnCallback(function () use ($id, &$left, $cannotLeave): PromiseInterface {
+            $left[] = $id;
+
+            return $cannotLeave === null ? resolve(null) : reject($cannotLeave);
+        });
+
+        return $guild;
     }
 
     /**
