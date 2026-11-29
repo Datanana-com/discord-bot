@@ -50,6 +50,7 @@ final class VoiceLookupTest extends VoiceTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->usesMemoryWhenAsked('555', '666', '777', '888');
         // Each question ends after this much real silence: these tests ask more than a hundred.
         $this->setEnv(['VOICE_PAUSE_SECONDS' => '0.2']);
         $this->go = "{$this->recordings}/lookup.go";

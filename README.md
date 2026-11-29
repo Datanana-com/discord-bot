@@ -127,7 +127,7 @@ flowchart TD
 
 - A group's memory belongs to exactly the people in the channel: you and Spartan have one; you, Spartan and Carol have another.
 - Personal memories are never updated from calls with other people: what Spartan says there goes into the group's memory, never into yours.
-- Your personal memory is added to your own questions, even with others listening. `/privacy personal_memory_in_calls:only after /share` keeps it out of calls with others until you share it.
+- Your personal memory is only added to your own questions when you are alone with the bot. In a call with others it stays out until you use `/share`, or choose `/privacy personal_memory_in_calls:when I ask`.
 - `/share` lets the bot use your personal memory to answer anyone in the call, until the call ends. `/unshare` takes it back.
 - An answer made from a group memory is cut off when someone joins who that memory doesn't belong to.
 - Anyone in a group can see its memory with `/memory with:@Spartan` and delete it with `/forget with:@Spartan`.

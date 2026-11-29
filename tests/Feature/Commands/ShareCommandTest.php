@@ -43,6 +43,7 @@ final class ShareCommandTest extends CommandTestCase
         $this->memory()->save('555', self::ALICE);
         $this->memory()->save('666', self::BOB);
         $this->memory()->save(['555', '666'], self::TRIP);
+        $this->usesMemoryWhenAsked('666');
         $this->inCall('555', '666');
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 

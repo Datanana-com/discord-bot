@@ -17,12 +17,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class PrivacyCommandTest extends CommandTestCase
 {
-    private const string SHOWN_DEFAULT = "**Your privacy settings**\nPersonal memory in calls with other people: `when I ask` (default): I use it whenever you ask me something.";
+    private const string SHOWN_DEFAULT = "**Your privacy settings**\nPersonal memory in calls with other people: `only after /share` (default): I only use it after you use /share.";
 
-    private const string SHOWN_AFTER_SHARE = "**Your privacy settings**\nPersonal memory in calls with other people: `only after /share`: I only use it after you use /share.";
+    private const string SHOWN_WHEN_ASKED = "**Your privacy settings**\nPersonal memory in calls with other people: `when I ask`: I use it whenever you ask me something.";
 
     private const string ONLY_AFTER_SHARE = 'Your personal memory will only be used in calls with other people after you use /share.'
         . ' Calls where you are alone with me, group memories and direct messages work as before.';
+
+    private const string WHEN_ASKED = 'Your personal memory will be used in calls with other people whenever you ask me something. Use /privacy again to change that.';
 
     private UserSettings $store;
 
@@ -37,28 +39,25 @@ final class PrivacyCommandTest extends CommandTestCase
     {
         $this->assertSame(self::SHOWN_DEFAULT, $this->privacy());
 
-        $this->store->save('555', ['personal_memory_in_calls' => UserSettings::AFTER_SHARE]);
+        $this->store->save('555', ['personal_memory_in_calls' => UserSettings::WHEN_ASKED]);
 
-        $this->assertSame(self::SHOWN_AFTER_SHARE, $this->privacy());
+        $this->assertSame(self::SHOWN_WHEN_ASKED, $this->privacy());
         $this->assertSame([], $this->logged('/privacy changed'), 'Looking at the settings changes nothing.');
         $this->assertSame([], $this->loggedProblems());
     }
 
     public function testChangesTheSettingAndSaysWhatItMeans(): void
     {
+        $reply = $this->privacy(UserSettings::WHEN_ASKED);
+
+        $this->assertSame(self::WHEN_ASKED, $reply);
+        $this->assertSame(['personal_memory_in_calls' => 'when_asked'], $this->store->find('555'));
+        $this->assertSame(self::SHOWN_WHEN_ASKED, $this->privacy());
+
+        // Going back says what that means too.
         $reply = $this->privacy(UserSettings::AFTER_SHARE);
 
         $this->assertSame(self::ONLY_AFTER_SHARE, $reply);
-        $this->assertSame(['personal_memory_in_calls' => 'after_share'], $this->store->find('555'));
-        $this->assertSame(self::SHOWN_AFTER_SHARE, $this->privacy());
-
-        // Going back says what that means too.
-        $reply = $this->privacy(UserSettings::WHEN_ASKED);
-
-        $this->assertSame(
-            'Your personal memory will be used in calls with other people whenever you ask me something. Use /privacy again to change that.',
-            $reply,
-        );
         $this->assertSame(UserSettings::DEFAULTS, $this->store->find('555'));
         $this->assertSame(self::SHOWN_DEFAULT, $this->privacy());
     }
@@ -81,7 +80,7 @@ final class PrivacyCommandTest extends CommandTestCase
 
     public function testEachPersonHasTheirOwn(): void
     {
-        $this->privacy(UserSettings::AFTER_SHARE);
+        $this->privacy(UserSettings::WHEN_ASKED);
 
         $this->assertSame(self::SHOWN_DEFAULT, $this->privacy(userId: '666'));
         $this->assertSame(UserSettings::DEFAULTS, $this->store->find('666'));
@@ -90,10 +89,10 @@ final class PrivacyCommandTest extends CommandTestCase
     #[DataProvider('places')]
     public function testWorksInServersAndInDirectMessages(?string $guildId): void
     {
-        $reply = $this->privacy(UserSettings::AFTER_SHARE, guildId: $guildId);
+        $reply = $this->privacy(UserSettings::WHEN_ASKED, guildId: $guildId);
 
-        $this->assertSame(self::ONLY_AFTER_SHARE, $reply);
-        $this->assertSame(self::SHOWN_AFTER_SHARE, $this->privacy(guildId: $guildId));
+        $this->assertSame(self::WHEN_ASKED, $reply);
+        $this->assertSame(self::SHOWN_WHEN_ASKED, $this->privacy(guildId: $guildId));
         // Nobody needs to be in a call to choose.
         $this->assertSame([], $this->loggedProblems());
     }
@@ -146,16 +145,16 @@ final class PrivacyCommandTest extends CommandTestCase
 
     public function testAChoiceRepairsSettingsThatCannotBeRead(): void
     {
-        $this->store->save('555', ['personal_memory_in_calls' => UserSettings::WHEN_ASKED]);
+        $this->store->save('555', ['personal_memory_in_calls' => UserSettings::AFTER_SHARE]);
         DB::connection(Usage::CONNECTION)->table('user_settings')->update(['personal_memory_in_calls' => 'whenever']);
 
         // Until then calls keep the memory out, so being able to choose again matters.
-        $reply = $this->privacy(UserSettings::AFTER_SHARE);
+        $reply = $this->privacy(UserSettings::WHEN_ASKED);
 
-        $this->assertSame(self::ONLY_AFTER_SHARE, $reply);
-        $this->assertSame(['personal_memory_in_calls' => 'after_share'], $this->store->find('555'));
-        $this->assertSame([['user' => '555', 'personal_memory_in_calls' => 'after_share']], $this->logged('/privacy changed'));
-        $this->assertSame(self::SHOWN_AFTER_SHARE, $this->privacy());
+        $this->assertSame(self::WHEN_ASKED, $reply);
+        $this->assertSame(['personal_memory_in_calls' => 'when_asked'], $this->store->find('555'));
+        $this->assertSame([['user' => '555', 'personal_memory_in_calls' => 'when_asked']], $this->logged('/privacy changed'));
+        $this->assertSame(self::SHOWN_WHEN_ASKED, $this->privacy());
     }
 
     public function testSaysWhenTheSettingCannotBeSaved(): void

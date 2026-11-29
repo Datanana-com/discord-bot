@@ -2078,7 +2078,17 @@ final class VoiceSession
         }
 
         // Both when it was said and now: the question may have waited behind others, and someone may have joined.
-        return $people === [$userId] && $this->group($userId) === [$userId] ? self::ALONE : null;
+        // And nobody else has spoken in the call: what they said is in the transcript the prompt holds, so the
+        // memory would be put in front of Claude together with the words of someone who is gone.
+        return $people === [$userId] && $this->group($userId) === [$userId] && $this->onlySpoken($userId) ? self::ALONE : null;
+    }
+
+    /**
+     * Whether nobody but this person was recorded speaking in the call.
+     */
+    private function onlySpoken(string $userId): bool
+    {
+        return array_diff(array_map('strval', array_keys($this->speakers)), [$userId]) === [];
     }
 
     /**

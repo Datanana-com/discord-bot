@@ -35,6 +35,7 @@ final class VoiceMemoryTest extends VoiceTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->usesMemoryWhenAsked('555', '666', '777', '888');
         $this->setProcessEnv(['FAKE_CLAUDE_OUTPUT_MEMORY' => $this->claudeSays(self::NEW_MEMORY)]);
     }
 
