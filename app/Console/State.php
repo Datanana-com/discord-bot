@@ -9,13 +9,13 @@ use Throwable;
 
 /**
  * What the bot keeps of its dealings with the console across a restart: how far it read the requests' status
- * changes, and which relays it already posted but could not acknowledge yet, so that an answer is posted once.
+ * changes, and which relays and owner notices it already posted but could not acknowledge yet, so that each is posted once.
  *
  * Only numbers: no text of any message. It is a small JSON file, replaced whole (private to the bot's user).
  */
 final class State
 {
-    /** @var array{cursor: int|null, posted: list<int>}|null */
+    /** @var array{cursor: int|null, posted: list<int>, notices: list<int>}|null */
     private ?array $data = null;
 
     /**
@@ -76,7 +76,34 @@ final class State
     }
 
     /**
-     * @return array{cursor: int|null, posted: list<int>}
+     * Whether the owner notice was already sent in Discord.
+     */
+    public function noticePosted(int $notice): bool
+    {
+        return in_array($notice, $this->load()['notices'], true);
+    }
+
+    public function markNoticePosted(int $notice): void
+    {
+        if (! $this->noticePosted($notice)) {
+            $this->data['notices'][] = $notice;
+            $this->data['notices'] = array_slice($this->data['notices'], -200);
+            $this->save();
+        }
+    }
+
+    /**
+     * The console knows the notice is delivered: it is not remembered any longer.
+     */
+    public function forgetNoticePosted(int $notice): void
+    {
+        $this->load();
+        $this->data['notices'] = array_values(array_diff($this->data['notices'], [$notice]));
+        $this->save();
+    }
+
+    /**
+     * @return array{cursor: int|null, posted: list<int>, notices: list<int>}
      */
     private function load(): array
     {
@@ -84,7 +111,7 @@ final class State
             return $this->data;
         }
 
-        $this->data = ['cursor' => null, 'posted' => []];
+        $this->data = ['cursor' => null, 'posted' => [], 'notices' => []];
         $json = $this->file === '' ? false : @file_get_contents($this->file);
         $decoded = $json === false ? null : json_decode($json, true);
 
@@ -93,6 +120,7 @@ final class State
             $this->data = [
                 'cursor' => is_int($cursor) ? $cursor : null,
                 'posted' => array_values(array_filter($decoded['posted'] ?? [], is_int(...))),
+                'notices' => array_values(array_filter($decoded['notices'] ?? [], is_int(...))),
             ];
         }
 
