@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Unit\Support;
 
 use App\Support\GuildAllowlist;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class GuildAllowlistTest extends TestCase
@@ -30,6 +29,7 @@ final class GuildAllowlistTest extends TestCase
 
         $this->assertTrue($allowed->isSet());
         $this->assertSame(3, $allowed->count());
+        $this->assertSame(0, $allowed->mistakes());
         $this->assertSame([true, true, true, false, false], array_map($allowed->allows(...), ['100', '200', '300', '400', '10']));
     }
 
@@ -40,26 +40,24 @@ final class GuildAllowlistTest extends TestCase
         $this->assertTrue(GuildAllowlist::fromEnv()->allows(null));
     }
 
-    /**
-     * @return array<string, array{0: string, 1: int}>
-     */
-    public static function lists(): array
+    public function testOneEntryThatIsNoServerIdMakesTheWholeListNoList(): void
     {
-        return [
-            'only mistakes' => ['my-server, abc', 0],
-            'a mistake among IDs' => ['100, my-server', 1],
-            'empty' => ['   ', 0],
-        ];
-    }
-
-    #[DataProvider('lists')]
-    public function testLeavesOutWhatIsNoServerId(string $value, int $count): void
-    {
-        $_ENV['ALLOWED_GUILDS'] = $value;
+        $_ENV['ALLOWED_GUILDS'] = '100, 20O, my-server';
         $allowed = GuildAllowlist::fromEnv();
 
-        $this->assertSame($count, $allowed->count());
-        // A list with only mistakes is no list: it does not shut every server out.
-        $this->assertSame($count === 0, $allowed->allows('999'));
+        // Dropping only the typos would shut out the server the typo was meant for.
+        $this->assertFalse($allowed->isSet());
+        $this->assertSame(0, $allowed->count());
+        $this->assertSame(2, $allowed->mistakes());
+        $this->assertTrue($allowed->allows('100'));
+        $this->assertTrue($allowed->allows('999'));
+    }
+
+    public function testBlankIsNoMistake(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '   ';
+
+        $this->assertSame(0, GuildAllowlist::fromEnv()->mistakes());
+        $this->assertFalse(GuildAllowlist::fromEnv()->isSet());
     }
 }

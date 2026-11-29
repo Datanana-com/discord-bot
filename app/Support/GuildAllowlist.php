@@ -14,7 +14,7 @@ final class GuildAllowlist
     /**
      * @param list<string> $ids The allowed servers' IDs. None means every server is.
      */
-    private function __construct(private readonly array $ids)
+    private function __construct(private readonly array $ids, private readonly int $mistakes = 0)
     {
     }
 
@@ -22,9 +22,11 @@ final class GuildAllowlist
     {
         $entries = preg_split('/[\s,]+/', (string) env('ALLOWED_GUILDS', ''), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
-        // Anything that is not a server ID is left out: a typo must not shut a server out of its bot by accident,
-        // and a list with only typos is no list.
-        return new self(array_values(array_unique(array_filter($entries, ctype_digit(...)))));
+        // One entry that is not a server ID and the whole list is not trusted: with the typo dropped, the bot would
+        // leave the server whose ID was the one mistyped. It works everywhere until the list is right.
+        $mistakes = count(array_filter($entries, fn (string $entry) => ! ctype_digit($entry)));
+
+        return $mistakes > 0 ? new self([], $mistakes) : new self(array_values(array_unique($entries)));
     }
 
     /**
@@ -41,6 +43,14 @@ final class GuildAllowlist
     public function allows(?string $guildId): bool
     {
         return $guildId === null || ! $this->isSet() || in_array($guildId, $this->ids, true);
+    }
+
+    /**
+     * How many entries of ALLOWED_GUILDS are not a server ID. Then there is no list.
+     */
+    public function mistakes(): int
+    {
+        return $this->mistakes;
     }
 
     /**

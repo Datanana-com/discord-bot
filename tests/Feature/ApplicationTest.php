@@ -216,9 +216,55 @@ final class ApplicationTest extends TestCase
         $this->assertSame([], $left);
         $this->assertContains('None of the servers the bot is in is in ALLOWED_GUILDS: leaving none of them', $this->logged());
 
-        // The ones it is added to from now on are still left.
+        // The list is wrong, so nothing is left later either.
         $app->discord->emit(Event::GUILD_CREATE, [$this->guild('300', $left)]);
-        $this->assertSame(['300'], $left);
+        $this->assertSame([], $left);
+    }
+
+    public function testAServerItWasInWhenItStartedIsNotLeftWhenDiscordSendsItAgainOnReconnect(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100', '200'], $left);
+        $app->discord->emit('init', [$app->discord]);
+        $this->assertSame(['200'], $left);
+
+        // A reconnect sends GUILD_CREATE for every server again: the one that is already decided on is not left twice.
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('200', $left)]);
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('100', $left)]);
+
+        $this->assertSame(['200'], $left);
+    }
+
+    public function testASecondInitDoesNotAddTheListenerAgain(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100'], $left);
+
+        $app->discord->emit('init', [$app->discord]);
+        $app->discord->emit('init', [$app->discord]);
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('500', $left)]);
+
+        $this->assertSame(['500'], $left);
+        $this->assertCount(1, array_keys($this->logged(), 'Only working in the servers listed in ALLOWED_GUILDS'));
+    }
+
+    public function testAMistypedEntryMakesTheWholeListNoList(): void
+    {
+        // The 0 in "20O" is a letter: leaving out just that one would make the bot leave the server it was meant to stay in.
+        $_ENV['ALLOWED_GUILDS'] = '100, 20O';
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100', '200'], $left);
+
+        $app->discord->emit('init', [$app->discord]);
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('300', $left)]);
+
+        $this->assertSame([], $left);
+        $this->assertContains(['ALLOWED_GUILDS holds entries that are not server IDs: working in every server', ['entries' => 1]], $this->loggedWithContext());
     }
 
     public function testLogsAServerItCouldNotLeaveAndGoesOn(): void

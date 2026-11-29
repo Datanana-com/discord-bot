@@ -85,6 +85,8 @@ final class Application
     /** What the process ends with. */
     private int $exitCode = 0;
 
+    private bool $guildsChecked = false;
+
     /**
      * Initializes the Application
      *
@@ -142,7 +144,17 @@ final class Application
      */
     private function leaveUnlistedGuilds(Discord $discord): void
     {
+        // The init event can come again, and the listener below must not be added twice.
+        if ($this->guildsChecked) {
+            return;
+        }
+
+        $this->guildsChecked = true;
         $allowed = GuildAllowlist::fromEnv();
+
+        if ($allowed->mistakes() > 0) {
+            $discord->getLogger()->warning('ALLOWED_GUILDS holds entries that are not server IDs: working in every server', ['entries' => $allowed->mistakes()]);
+        }
 
         if (! $allowed->isSet()) {
             return;
@@ -159,15 +171,24 @@ final class Application
 
         if ($listed === []) {
             $discord->getLogger()->warning('None of the servers the bot is in is in ALLOWED_GUILDS: leaving none of them');
-        } else {
-            foreach (array_diff_key($guilds, $listed) as $guild) {
+
+            return;
+        }
+
+        $known = [];
+
+        foreach ($guilds as $index => $guild) {
+            $known[(string) $guild->id] = true;
+
+            if (! isset($listed[$index])) {
                 $this->leaveGuild($guild);
             }
         }
 
-        // Added to one later: the servers the bot was in when it started are all known by now.
-        $discord->on(Event::GUILD_CREATE, function (Guild $guild) use ($allowed) {
-            if (! $allowed->allows((string) $guild->id)) {
+        // Added to one later. Discord sends the event again for a server the bot is in when it reconnects, and that
+        // one was decided on above.
+        $discord->on(Event::GUILD_CREATE, function (Guild $guild) use ($allowed, $known) {
+            if (! isset($known[(string) $guild->id]) && ! $allowed->allows((string) $guild->id)) {
                 $this->leaveGuild($guild);
             }
         });
