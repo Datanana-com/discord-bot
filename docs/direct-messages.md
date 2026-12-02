@@ -75,6 +75,17 @@ An agent that needs the owner can ask the console for one short notice, and the 
 - **At least once, repeated at most once.** The notice's number goes into `BOT_CONSOLE_STATE_FILE` right after the DM is sent and before the console is told. A bot that stops between those two steps sends it once more after the restart, and no more; a notice that could not be sent is tried again at the next poll. A repeated notice was preferred to a lost one.
 - A console from before notices (it answers 403, 404 or 501) means "no notices": nothing is logged.
 
+### Messages the Assistant sends for Sky
+
+The Assistant (an agent on Sky's machine) can send one DM to one person on the allowlist, but only after a preview Sky has seen. The console holds the gate: it is off unless `dm_outbound` is on in its config, and it is off when the console is paused. The steps (`tkr dm preview <name> --text-file f`, then `tkr dm send --confirm <token> --text-file f`) and the limits (a token valid once for 30 minutes, 3 open previews, 10 sends a day, 2000 characters, no text that holds a key or token) are in the tracker's `docs/assistant-outbound-dm.md` and `docs/bot-console-contract.md`. Every 10 seconds the bot asks the console what is ready and posts each message. What the bot itself holds to, whatever the console says:
+
+- **A person with the scope `dm_out`.** The recipient is a Discord ID the console gives; the bot sends only when that ID is on the allowlist it last fetched, with the scope `dm_out` (a scope on the allowlist page, off for everyone by default). Otherwise nothing is sent and the console is told `recipient_not_allowed`. Before the first settings arrive: nothing is sent.
+- **Exactly the confirmed text.** The console sends the text with its SHA-256. The bot posts the text only when its own SHA-256 matches, verbatim: no wrapper, no signature, no reply reference, mentions disabled (so `@everyone` or `<@id>` in it pings no one). A text over 2000 characters, empty, or not matching is not sent (`refused` or `text_mismatch`).
+- **At most once.** The console hands a message out once and never again. The bot never retries one: a Discord failure is reported as `send_failed`. The ID Discord gave the message goes into `BOT_CONSOLE_STATE_FILE` before the console is told, and is told again until the console takes it, so a console that was down, or a restart in between, never makes it go out twice. If Discord gives no ID, the console ends it as "maybe sent" after 10 minutes.
+- **Words never logged.** The log says `Sent an outbound DM` with its number, never the text.
+- **A reply is an ordinary DM.** Only a person with role `sky` and the scope `relay` is relayed to the Assistant; anyone else's reply goes to the bot's own chat, and the Assistant does not see it.
+- A console from before outbound DMs (403, 404 or 501) means "nothing to send": nothing is logged.
+
 ## Personal memory
 
 **The memory** is a markdown note that Claude writes about each person, at `MEMORY_PATH/<user id>.md`. It holds what helps Claude help that person later: their projects, plans, decisions, preferences, open questions and the people they mention. Claude is told to leave out passwords, tokens and other secrets. The note stays under 4,000 characters, so it fits in every prompt: when it's full, Claude keeps what's most useful.

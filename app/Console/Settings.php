@@ -68,6 +68,16 @@ final class Settings
     }
 
     /**
+     * Whether the Assistant may send this person a DM: they are on the allowlist with the scope dm_out.
+     * The console checks it when the DM is made and again when it is confirmed; this is the bot's own check, last, just before sending.
+     * Before the first copy of the settings arrives nobody is on the list, so nothing is sent.
+     */
+    public function mayMessage(string $userId): bool
+    {
+        return in_array('dm_out', $this->allowlist[$userId]['scopes'] ?? [], true);
+    }
+
+    /**
      * Whether the person may add to-dos. Unknown until the first copy arrives.
      */
     public function todos(string $userId): bool
