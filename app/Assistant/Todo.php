@@ -59,11 +59,13 @@ final class Todo
     /**
      * Adds a request. Resolves with the text to answer with; it never rejects.
      *
-     * @param string $id What makes it the same request when asked again: the interaction's ID.
+     * @param string $id What makes it the same request when asked again: the interaction's ID, or the DM's.
+     * @param string $source Where it was asked: 'slash' for /todo, 'dm' for a direct message.
+     * @param string|null $kind One of the console's kinds (feature, bug, error, other), or null for none.
      *
      * @return PromiseInterface<string>
      */
-    public function add(string $id, string $userId, ?string $channelId, string $text, ?string $repo): PromiseInterface
+    public function add(string $id, string $userId, ?string $channelId, string $text, ?string $repo, string $source = 'slash', ?string $kind = null): PromiseInterface
     {
         $text = trim($text);
 
@@ -71,10 +73,14 @@ final class Todo
             return resolve('A request needs between 1 and ' . self::MAX_TEXT . ' characters.' . self::NOT_ADDED);
         }
 
-        $body = ['discord_message_id' => $id, 'author_id' => $userId, 'source' => 'slash', 'text' => $text];
+        $body = ['discord_message_id' => $id, 'author_id' => $userId, 'source' => $source, 'text' => $text];
 
         if ($channelId !== null) {
             $body['channel_id'] = $channelId;
+        }
+
+        if ($kind !== null) {
+            $body['kind'] = $kind;
         }
 
         if ($repo !== null && in_array($repo, self::REPOS, true)) {

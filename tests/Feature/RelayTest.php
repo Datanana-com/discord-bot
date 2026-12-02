@@ -62,7 +62,7 @@ final class RelayTest extends VoiceTestCase
         $keyFile = "{$this->recordings}/console.key";
         file_put_contents($keyFile, self::KEY . "\n");
         $this->stateFile = "{$this->recordings}/state/console.json";
-        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $keyFile, 'BOT_CONSOLE_STATE_FILE' => $this->stateFile]);
+        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $keyFile, 'BOT_CONSOLE_STATE_FILE' => $this->stateFile, 'SKY_DISCORD_ID' => '555']);
         $this->settings = self::settings();
     }
 
@@ -227,6 +227,34 @@ final class RelayTest extends VoiceTestCase
 
         $this->assertSame([self::ANSWER], $this->sent);
         $this->assertSame([], $this->calls('/hmac/relays'));
+    }
+
+    /**
+     * The console lets one person hold the role sky; the bot does not rely on that alone.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function notSky(): array
+    {
+        return [
+            'another ID is Sky' => ['999'],
+            'no ID set' => [''],
+        ];
+    }
+
+    #[DataProvider('notSky')]
+    public function testTheRoleSkyOnlyCountsForTheIdTheBotIsToldIsSky(string $skyId): void
+    {
+        $this->setEnv(['SKY_DISCORD_ID' => $skyId]);
+        $this->connect();
+
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the answer');
+
+        $this->assertSame([self::ANSWER], $this->sent);
+        $this->assertSame([], $this->calls('/hmac/relays'));
+        $this->assertFalse(Link::for($this->discord)->settings->mayReceive('555'));
+        $this->assertFalse(Link::for($this->discord)->settings->isSky('555'));
     }
 
     public function testAnEmptyAllowlistWithTheRelayOnChangesNothingForAnyone(): void
@@ -665,7 +693,7 @@ final class RelayTest extends VoiceTestCase
         $this->assertSame([7, 7], array_map(fn ($request) => json_decode($request['body'], true)['id'], $this->calls('/hmac/relays/ack')));
     }
 
-    public function testPostsEachAnswerInTheDmOfThePersonWhoAskedIt(): void
+    public function testPostsAnAnswerOnlyInTheDmOfSkyEvenWhenAnotherEntryHoldsTheRoleSky(): void
     {
         $this->settings['allowlist'][] = self::settings(id: '777')['allowlist'][0];
         $link = $this->connect();
@@ -676,9 +704,10 @@ final class RelayTest extends VoiceTestCase
 
         await($link->relay->deliver());
 
-        $this->assertSame(['sent 555', 'sent 777'], $this->events);
+        // The console holds the role sky for one person; if it ever listed two, the bot trusts only the ID it is told is Sky's.
+        $this->assertSame(['sent 555'], $this->events);
         $this->assertSame(['For five.'], array_column($this->dms['555'], 'content'));
-        $this->assertSame(['For seven.'], array_column($this->dms['777'], 'content'));
+        $this->assertArrayNotHasKey('777', $this->dms);
     }
 
     public function testACorruptStateFileIsReplacedAndTheAnswerStillGoesOutOnce(): void

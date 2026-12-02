@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console;
 
+use App\Assistant\Progress;
 use App\Assistant\Relay;
 use App\Assistant\Todo;
 use Discord\Discord;
@@ -32,6 +33,7 @@ final class Link
         public readonly Settings $settings,
         public readonly Relay $relay,
         public readonly Todo $todo,
+        public readonly Progress $progress,
         private readonly Discord $discord,
     ) {
     }
@@ -57,7 +59,7 @@ final class Link
         $settings = new Settings($client, $log);
         $state = State::fromEnv($log);
 
-        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), $discord);
+        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), $discord);
     }
 
     /**
