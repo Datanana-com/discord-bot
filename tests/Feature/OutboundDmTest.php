@@ -66,7 +66,7 @@ final class OutboundDmTest extends VoiceTestCase
         $keyFile = "{$this->recordings}/console.key";
         file_put_contents($keyFile, self::KEY . "\n");
         $this->stateFile = "{$this->recordings}/state/console.json";
-        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $keyFile, 'BOT_CONSOLE_STATE_FILE' => $this->stateFile]);
+        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $keyFile, 'BOT_CONSOLE_STATE_FILE' => $this->stateFile, 'SKY_DISCORD_ID' => '555']);
         $this->settings = self::settings();
     }
 
