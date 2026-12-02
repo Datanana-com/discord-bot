@@ -14,3 +14,5 @@
 # Copies of .env and files holding keys, whatever they are called. .env-local is the tracked template.
 .env.*
 *.key
+phpunit.shard.xml
+/coverage/
