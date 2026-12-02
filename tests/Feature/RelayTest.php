@@ -763,7 +763,7 @@ final class RelayTest extends VoiceTestCase
         $this->waitUntil(fn () => $this->sent !== [], 'the answer');
 
         $this->assertSame(['Open: tracker PR 9.'], $this->sent);
-        $this->assertSame([30.0, 10.0, 60.0, 30.0], array_values(array_filter($this->timers->pending(), fn (float $seconds) => in_array($seconds, [10.0, 30.0, 60.0], true))));
+        $this->assertSame([30.0, 10.0, 60.0, 30.0, 10.0], array_values(array_filter($this->timers->pending(), fn (float $seconds) => in_array($seconds, [10.0, 30.0, 60.0], true))));
     }
 
     public function testTriesAgainOnTheNextPollWhenTheAnswerCannotBePosted(): void

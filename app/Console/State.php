@@ -9,13 +9,14 @@ use Throwable;
 
 /**
  * What the bot keeps of its dealings with the console across a restart: how far it read the requests' status
- * changes, and which relays and owner notices it already posted but could not acknowledge yet, so that each is posted once.
+ * changes, and which relays and owner notices it already posted but could not acknowledge yet, so that each is posted once, and
+ * which outbound DMs were sent but not acknowledged yet, with the ID Discord gave them.
  *
  * Only numbers: no text of any message. It is a small JSON file, replaced whole (private to the bot's user).
  */
 final class State
 {
-    /** @var array{cursor: int|null, posted: list<int>, notices: list<int>}|null */
+    /** @var array{cursor: int|null, posted: list<int>, notices: list<int>, dms: array<int, string>}|null */
     private ?array $data = null;
 
     /**
@@ -103,7 +104,36 @@ final class State
     }
 
     /**
-     * @return array{cursor: int|null, posted: list<int>, notices: list<int>}
+     * The outbound DM was sent in Discord, and this is the ID Discord gave it: kept until the console has been told.
+     */
+    public function markDmSent(int $dm, string $messageId): void
+    {
+        $this->load();
+        $this->data['dms'][$dm] = $messageId;
+        $this->data['dms'] = array_slice($this->data['dms'], -200, preserve_keys: true);
+        $this->save();
+    }
+
+    /**
+     * @return array<int, string> The outbound DMs sent whose acknowledgement is still due, by number, with their Discord message IDs.
+     */
+    public function dmsSent(): array
+    {
+        return $this->load()['dms'];
+    }
+
+    /**
+     * The console knows the outbound DM went out: it is not remembered any longer.
+     */
+    public function forgetDmSent(int $dm): void
+    {
+        $this->load();
+        unset($this->data['dms'][$dm]);
+        $this->save();
+    }
+
+    /**
+     * @return array{cursor: int|null, posted: list<int>, notices: list<int>, dms: array<int, string>}
      */
     private function load(): array
     {
@@ -111,7 +141,7 @@ final class State
             return $this->data;
         }
 
-        $this->data = ['cursor' => null, 'posted' => [], 'notices' => []];
+        $this->data = ['cursor' => null, 'posted' => [], 'notices' => [], 'dms' => []];
         $json = $this->file === '' ? false : @file_get_contents($this->file);
         $decoded = $json === false ? null : json_decode($json, true);
 
@@ -121,10 +151,27 @@ final class State
                 'cursor' => is_int($cursor) ? $cursor : null,
                 'posted' => array_values(array_filter($decoded['posted'] ?? [], is_int(...))),
                 'notices' => array_values(array_filter($decoded['notices'] ?? [], is_int(...))),
+                'dms' => self::dms($decoded['dms'] ?? []),
             ];
         }
 
         return $this->data;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private static function dms(mixed $saved): array
+    {
+        $dms = [];
+
+        foreach (is_array($saved) ? $saved : [] as $dm => $messageId) {
+            if (is_int($dm) && is_string($messageId) && preg_match('~^[0-9]{15,22}\z~', $messageId) === 1) {
+                $dms[$dm] = $messageId;
+            }
+        }
+
+        return $dms;
     }
 
     private function save(): void
