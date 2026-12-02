@@ -12,7 +12,9 @@ use App\Console\State;
 use App\Support\Download;
 use Discord\Builders\MessageBuilder;
 use Discord\Discord;
+use Discord\Parts\Channel\Channel;
 use Discord\Parts\Channel\Message;
+use React\EventLoop\TimerInterface;
 use React\Promise\PromiseInterface;
 use Throwable;
 
@@ -90,6 +92,18 @@ final class Relay
 
     /** @var array<int, true> The relays whose answers are held back, by relay number, so that it is logged once. */
     private array $withheld = [];
+
+    /** Seconds between typing indicators: Discord shows each one for about 10 seconds. */
+    private const float TYPING_INTERVAL = 8.0;
+
+    /** Seconds after which the bot stops showing typing for a relay that got no answer, silently. */
+    private const float TYPING_CAP = 600.0;
+
+    /**
+     * @var array<string, array{author: string, every: TimerInterface, cap: TimerInterface}> The relays the bot shows
+     *                                                                                      typing for, by Discord message ID.
+     */
+    private array $typing = [];
 
     private bool $polling = false;
 
@@ -308,7 +322,12 @@ final class Relay
             // The console had it already: the person was told then.
             return ($answer['body']['duplicate'] ?? false) === true
                 ? resolve(null)
-                : $this->reply($message, $quote . self::ACK)->then(fn () => null);
+                : $this->reply($message, $quote . self::ACK)->then(function () use ($message) {
+                    // The answer takes minutes: the DM shows the bot is typing until it is posted.
+                    $this->startTyping($message);
+
+                    return null;
+                });
         }
 
         // The console decides who may relay, and whether the relay is on: for anyone else this is an ordinary chat.
@@ -406,6 +425,8 @@ final class Relay
         // Whoever asked may have been removed from the allowlist or demoted since: nothing of theirs is posted then, and
         // it is not acknowledged either, so that the console still has it. This holds for the notices as well.
         if (! $this->settings->mayReceive($authorId)) {
+            $this->stopTyping($messageId, 'withheld');
+
             if (! isset($this->withheld[$id])) {
                 $this->withheld[$id] = true;
                 $this->withheld = array_slice($this->withheld, -500, preserve_keys: true);
@@ -417,6 +438,8 @@ final class Relay
 
         // Posted before, and only the acknowledgement was lost: never post it again.
         if ($this->state->posted($id)) {
+            $this->stopTyping($messageId, 'answered');
+
             return $this->acknowledge($id);
         }
 
@@ -436,9 +459,10 @@ final class Relay
         return Posting::dm($this->discord, $authorId)
             ->then(fn ($channel) => $channel->sendMessage(self::answer($this->discord, $content, (string) $channel->id, $messageId)))
             ->then(
-                function () use ($id) {
+                function () use ($id, $messageId) {
                     // Before the acknowledgement: the console may be down for it, and the bot may stop meanwhile.
                     $this->state->markPosted($id);
+                    $this->stopTyping($messageId, 'answered');
                     ($this->log)('info', 'Posted a relay answer', ['relay' => $id]);
 
                     return $this->acknowledge($id);
@@ -448,6 +472,66 @@ final class Relay
                     ($this->log)('warning', "Could not post relay {$id}: " . $e->getMessage());
                 },
             );
+    }
+
+    /**
+     * Shows typing in the person's DM, now and every few seconds, until the relay's answer is posted, an outbound DM
+     * reaches them, or the cap passes. Nothing is said when the cap does.
+     */
+    private function startTyping(Message $message): void
+    {
+        $messageId = (string) $message->id;
+        $author = (string) $message->author->id;
+        $channel = $message->channel;
+
+        // Once per message: handle() drops a message it saw before.
+        $loop = $this->discord->getLoop();
+        $this->showTyping($channel);
+        $this->typing[$messageId] = [
+            'author' => $author,
+            'every' => $loop->addPeriodicTimer(self::TYPING_INTERVAL, fn () => $this->showTyping($channel)),
+            'cap' => $loop->addTimer(self::TYPING_CAP, fn () => $this->stopTyping($messageId, 'cap')),
+        ];
+        ($this->log)('info', 'Showing typing for a relay', ['user' => $author]);
+    }
+
+    private function showTyping(Channel $channel): void
+    {
+        $channel->broadcastTyping()->catch(function (Throwable $e) {
+            ($this->log)('debug', 'Could not show typing in a DM: ' . $e->getMessage());
+        });
+    }
+
+    /**
+     * Stops showing typing for a relay.
+     *
+     * @param string $reason Why: answered, outbound, withheld or cap.
+     */
+    private function stopTyping(string $messageId, string $reason): void
+    {
+        $typing = $this->typing[$messageId] ?? null;
+
+        if ($typing === null) {
+            return;
+        }
+
+        unset($this->typing[$messageId]);
+        $loop = $this->discord->getLoop();
+        $loop->cancelTimer($typing['every']);
+        $loop->cancelTimer($typing['cap']);
+        ($this->log)('info', 'Stopped showing typing for a relay', ['user' => $typing['author'], 'reason' => $reason]);
+    }
+
+    /**
+     * The Assistant has sent this person a DM of its own: whatever they were waiting for is there.
+     */
+    public function stopTypingFor(string $userId): void
+    {
+        foreach ($this->typing as $messageId => $typing) {
+            if ($typing['author'] === $userId) {
+                $this->stopTyping((string) $messageId, 'outbound');
+            }
+        }
     }
 
     /**

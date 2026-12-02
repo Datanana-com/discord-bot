@@ -54,6 +54,7 @@ final class OutboundDms
         private readonly State $state,
         private readonly Discord $discord,
         private readonly \Closure $log,
+        private readonly ?Relay $relay = null,
     ) {
     }
 
@@ -143,7 +144,10 @@ final class OutboundDms
         return Posting::dm($this->discord, $recipient)
             ->then(fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $text)))
             ->then(
-                function ($message) use ($id) {
+                function ($message) use ($id, $recipient) {
+                    // What they were waiting for in a relay may be this message: no more typing.
+                    $this->relay?->stopTypingFor($recipient);
+
                     $messageId = is_object($message) ? (string) ($message->id ?? '') : '';
 
                     if (preg_match('~^[0-9]{15,22}\z~', $messageId) !== 1) {
