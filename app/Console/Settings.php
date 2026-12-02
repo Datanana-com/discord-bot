@@ -57,6 +57,27 @@ final class Settings
     }
 
     /**
+     * The one person a notice from the Assistant goes to: the only one on the allowlist with role sky and the scope relay.
+     * Null when there is none or more than one: a notice is then held, never sent to a guess. The notice itself names nobody.
+     */
+    public function owner(): ?string
+    {
+        $owners = array_keys(array_filter($this->allowlist, fn (array $entry, int|string $id) => self::isSkyEntry((string) $id, $entry) && in_array('relay', $entry['scopes'], true), ARRAY_FILTER_USE_BOTH));
+
+        return count($owners) === 1 ? (string) $owners[0] : null;
+    }
+
+    /**
+     * Whether the Assistant may send this person a DM: they are on the allowlist with the scope dm_out.
+     * The console checks it when the DM is made and again when it is confirmed; this is the bot's own check, last, just before sending.
+     * Before the first copy of the settings arrives nobody is on the list, so nothing is sent.
+     */
+    public function mayMessage(string $userId): bool
+    {
+        return in_array('dm_out', $this->allowlist[$userId]['scopes'] ?? [], true);
+    }
+
+    /**
      * Whether the person may add to-dos. Unknown until the first copy arrives.
      */
     public function todos(string $userId): bool

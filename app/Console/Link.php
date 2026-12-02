@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console;
 
+use App\Assistant\OutboundDms;
+use App\Assistant\OwnerNotices;
 use App\Assistant\Progress;
 use App\Assistant\Relay;
 use App\Assistant\Todo;
@@ -12,7 +14,7 @@ use Discord\Discord;
 /**
  * The bot's side of the bot console: one signed client and what polls it.
  *
- * Settings every 30 seconds, the relays to post every 10, the requests' status changes every 60. They start when
+ * Settings every 30 seconds, the relays to post every 10, the requests' status changes every 60, the owner notices every 30, the outbound DMs every 10. They start when
  * the bot is ready, so that an answer still open when the bot restarted is delivered without waiting for a DM.
  * Without BOT_CONSOLE_URL and a readable key there is no link: the bot does what it did before there was a console.
  */
@@ -24,6 +26,10 @@ final class Link
 
     private const float REQUESTS_SECONDS = 60.0;
 
+    private const float NOTICES_SECONDS = 30.0;
+
+    private const float OUTBOUND_SECONDS = 10.0;
+
     private static ?self $current = null;
 
     /** Whether the console turned out not to be set up: asked once, so that a missing key is one warning, not one a DM. */
@@ -34,6 +40,8 @@ final class Link
         public readonly Relay $relay,
         public readonly Todo $todo,
         public readonly Progress $progress,
+        public readonly OwnerNotices $notices,
+        public readonly OutboundDms $outbound,
         private readonly Discord $discord,
     ) {
     }
@@ -59,7 +67,7 @@ final class Link
         $settings = new Settings($client, $log);
         $state = State::fromEnv($log);
 
-        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), $discord);
+        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), new OwnerNotices($client, $settings, $state, $discord, $log), new OutboundDms($client, $settings, $state, $discord, $log), $discord);
     }
 
     /**
@@ -82,5 +90,7 @@ final class Link
         $loop->addPeriodicTimer(self::SETTINGS_SECONDS, fn () => $this->settings->refresh());
         $loop->addPeriodicTimer(self::RELAYS_SECONDS, fn () => $this->relay->deliver());
         $loop->addPeriodicTimer(self::REQUESTS_SECONDS, fn () => $this->todo->poll());
+        $loop->addPeriodicTimer(self::NOTICES_SECONDS, fn () => $this->notices->deliver());
+        $loop->addPeriodicTimer(self::OUTBOUND_SECONDS, fn () => $this->outbound->deliver());
     }
 }

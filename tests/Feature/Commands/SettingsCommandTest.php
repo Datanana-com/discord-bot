@@ -49,14 +49,14 @@ final class SettingsCommandTest extends CommandTestCase
     public function testShowsTheServersSettingsAndWhichAreDefaults(): void
     {
         $this->assertSame(
-            "**This server's settings**\nWake word: `claude` (default)\nLanguage: `auto` (default)\nVoice: `voice` (default)\nClaude model: `haiku` (default)",
+            "**This server's settings**\nWake word: `claude` (default)\nLanguage: `auto` (default)\nVoice: `voice` (default)\nClaude model: `haiku` (default)\nWho can use /record and /meet: everyone (default)",
             $this->settings(),
         );
 
         $this->store->save(self::GUILD_ID, [...GuildSettings::DEFAULTS, 'language' => 'pt', 'voice' => 'pt_BR-faber-medium'], '555');
 
         $this->assertSame(
-            "**This server's settings**\nWake word: `claude` (default)\nLanguage: `pt`\nVoice: `pt_BR-faber-medium`\nClaude model: `haiku` (default)",
+            "**This server's settings**\nWake word: `claude` (default)\nLanguage: `pt`\nVoice: `pt_BR-faber-medium`\nClaude model: `haiku` (default)\nWho can use /record and /meet: everyone (default)",
             $this->settings(),
         );
         $this->assertSame([], $this->logged('/settings changed'), 'Looking at the settings changes nothing.');
@@ -67,7 +67,7 @@ final class SettingsCommandTest extends CommandTestCase
         $this->setEnv(['VOICE_WAKE_WORD' => '', 'WHISPER_LANGUAGE' => 'en', 'CLAUDE_MODEL' => 'opus']);
 
         $this->assertSame(
-            "**This server's settings**\nWake word: none, I answer everything that is said (default)\nLanguage: `en` (default)\nVoice: `voice` (default)\nClaude model: `opus` (default)",
+            "**This server's settings**\nWake word: none, I answer everything that is said (default)\nLanguage: `en` (default)\nVoice: `voice` (default)\nClaude model: `opus` (default)\nWho can use /record and /meet: everyone (default)",
             $this->settings(),
         );
     }
@@ -78,11 +78,11 @@ final class SettingsCommandTest extends CommandTestCase
 
         $this->assertSame(
             "**Saved this server's settings.** They apply from the next call.\n"
-            . "Wake word: `Hey Jarvis`\nLanguage: `pt`\nVoice: `pt_BR-faber-medium`\nClaude model: `sonnet`",
+            . "Wake word: `Hey Jarvis`\nLanguage: `pt`\nVoice: `pt_BR-faber-medium`\nClaude model: `sonnet`\nWho can use /record and /meet: everyone (default)",
             $reply,
         );
         $this->assertSame(
-            ['wake_word' => 'Hey Jarvis', 'language' => 'pt', 'voice' => 'pt_BR-faber-medium', 'model' => 'sonnet'],
+            ['wake_word' => 'Hey Jarvis', 'language' => 'pt', 'voice' => 'pt_BR-faber-medium', 'model' => 'sonnet', 'record_role' => null],
             $this->store->find(self::GUILD_ID),
         );
         $this->assertSame('555', DB::connection(Usage::CONNECTION)->table('guild_settings')->value('updated_by'));
@@ -105,8 +105,8 @@ final class SettingsCommandTest extends CommandTestCase
 
         $reply = $this->settings(['model' => 'sonnet']);
 
-        $this->assertSame(['wake_word' => null, 'language' => 'pt', 'voice' => null, 'model' => 'sonnet'], $this->store->find(self::GUILD_ID));
-        $this->assertStringEndsWith("Wake word: `claude` (default)\nLanguage: `pt`\nVoice: `voice` (default)\nClaude model: `sonnet`", $reply);
+        $this->assertSame(['wake_word' => null, 'language' => 'pt', 'voice' => null, 'model' => 'sonnet', 'record_role' => null], $this->store->find(self::GUILD_ID));
+        $this->assertStringEndsWith("Wake word: `claude` (default)\nLanguage: `pt`\nVoice: `voice` (default)\nClaude model: `sonnet`\nWho can use /record and /meet: everyone (default)", $reply);
         $this->assertSame(['model' => 'sonnet'], $this->logged('/settings changed')[1]['settings'], 'Only what changed is logged.');
     }
 
@@ -316,7 +316,7 @@ Wake word: `claude`, `cloud`, `claud` (default)
 
         $this->assertSame(
             "**Saved this server's settings.** They apply from the next call.\n"
-            . "Wake word: `claude` (default)\nLanguage: `auto` (default)\nVoice: `voice` (default)\nClaude model: `haiku` (default)",
+            . "Wake word: `claude` (default)\nLanguage: `auto` (default)\nVoice: `voice` (default)\nClaude model: `haiku` (default)\nWho can use /record and /meet: everyone (default)",
             $reply,
         );
         $this->assertSame(GuildSettings::DEFAULTS, $this->store->find(self::GUILD_ID));
@@ -329,7 +329,7 @@ Wake word: `claude`, `cloud`, `claud` (default)
 
         $this->settings(['reset' => true, 'model' => 'sonnet']);
 
-        $this->assertSame(['wake_word' => null, 'language' => null, 'voice' => null, 'model' => 'sonnet'], $this->store->find(self::GUILD_ID));
+        $this->assertSame(['wake_word' => null, 'language' => null, 'voice' => null, 'model' => 'sonnet', 'record_role' => null], $this->store->find(self::GUILD_ID));
     }
 
     public function testOnlyShowsTheSettingsWhenNotAskedToReset(): void
@@ -497,6 +497,88 @@ Wake word: `claude`, `cloud`, `claud` (default)
         $suggested = $this->suggestions('voice', 'bbbb');
         $this->assertSame([$long], array_column($suggested, 'value'));
         $this->assertSame(100, mb_strlen($suggested[0]['name']));
+    }
+
+    public function testSetsTheRoleThatMayRecordAndShowsIt(): void
+    {
+        $reply = $this->settings(['record_role' => '4000000000000000001']);
+
+        $this->assertStringEndsWith("Who can use /record and /meet: members with <@&4000000000000000001>", $reply);
+        $this->assertSame('4000000000000000001', $this->store->find(self::GUILD_ID)['record_role']);
+        $this->assertSame(['record_role' => '4000000000000000001'], $this->logged('/settings changed')[0]['settings']);
+        $this->assertStringContainsString('Who can use /record and /meet: members with <@&4000000000000000001>', $this->settings());
+    }
+
+    public function testChangingOtherSettingsKeepsTheRole(): void
+    {
+        $this->settings(['record_role' => '4000000000000000001']);
+
+        $this->settings(['language' => 'pt']);
+
+        $this->assertSame('4000000000000000001', $this->store->find(self::GUILD_ID)['record_role']);
+    }
+
+    public function testRecordAnyoneLetsEveryoneRecordAgain(): void
+    {
+        $this->settings(['record_role' => '4000000000000000001']);
+
+        $reply = $this->settings(['record_anyone' => true]);
+
+        $this->assertStringEndsWith('Who can use /record and /meet: everyone (default)', $reply);
+        $this->assertNull($this->store->find(self::GUILD_ID)['record_role']);
+    }
+
+    public function testResetKeepsTheRoleThatMayRecord(): void
+    {
+        $this->settings(['record_role' => '4000000000000000001', 'language' => 'pt']);
+
+        $this->settings(['reset' => true]);
+
+        // Only record_anyone opens /record and /meet to everyone: a reset to fix a wake word must not.
+        $settings = $this->store->find(self::GUILD_ID);
+        $this->assertSame('4000000000000000001', $settings['record_role']);
+        $this->assertNull($settings['language']);
+    }
+
+    public function testResetWithRecordAnyoneLetsEveryoneRecordAgain(): void
+    {
+        $this->settings(['record_role' => '4000000000000000001']);
+
+        $this->settings(['reset' => true, 'record_anyone' => true]);
+
+        $this->assertNull($this->store->find(self::GUILD_ID)['record_role']);
+    }
+
+    public function testRefusesARoleThatIsNotARoleOfTheServer(): void
+    {
+        $this->assertSame('The record role must be a role of this server.', $this->settings(['record_role' => 'admins']));
+        // Nothing was saved.
+        $this->assertSame(GuildSettings::DEFAULTS, $this->store->find(self::GUILD_ID));
+    }
+
+    public function testRefusesTheRoleEveryoneHas(): void
+    {
+        // It has the server's ID: setting it would let everyone record, which record_anyone says.
+        $this->assertSame(
+            'Everyone has @everyone: use record_anyone to let everyone record.',
+            $this->settings(['record_role' => self::GUILD_ID]),
+        );
+        $this->assertSame(GuildSettings::DEFAULTS, $this->store->find(self::GUILD_ID));
+    }
+
+    public function testRefusesToSetAndClearTheRoleAtOnce(): void
+    {
+        $this->assertSame(
+            'Pick a role with record_role, or use record_anyone to let everyone record, not both.',
+            $this->settings(['record_role' => '4000000000000000001', 'record_anyone' => true]),
+        );
+        $this->assertSame(GuildSettings::DEFAULTS, $this->store->find(self::GUILD_ID));
+    }
+
+    public function testOnlyManageServerSetsTheRole(): void
+    {
+        $this->assertSame('You need the Manage Server permission to use /settings.', $this->settings(['record_role' => '4000000000000000001'], self::SEND_MESSAGES));
+        $this->assertSame(GuildSettings::DEFAULTS, $this->store->find(self::GUILD_ID));
     }
 
     public function testSuggestsNothingWhenNoVoiceIsInstalled(): void

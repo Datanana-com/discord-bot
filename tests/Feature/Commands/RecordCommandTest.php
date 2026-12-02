@@ -8,6 +8,7 @@ use App\Analytics\Usage;
 use App\Commands\Global\RecordCommand;
 use App\Privacy\OptOuts;
 use App\Settings\GuildSettings;
+use App\Voice\Participants;
 use App\Support\Shell;
 use App\Voice\VoiceSession;
 use Discord\Builders\MessageBuilder;
@@ -247,6 +248,80 @@ final class RecordCommandTest extends CommandTestCase
         $this->assertRefused('I am already recording in this server. Use /stop first.');
     }
 
+    public function testOnlyTheRoleTheServerSetMayRecord(): void
+    {
+        $this->onlyForTheRole();
+        $channel = $this->voiceChannel();
+        $this->joinsWith(resolve($this->voiceClient($channel)));
+
+        // Alice has other roles, but not that one.
+        $this->record($this->interaction($channel, roles: ['4000000000000000009']));
+
+        $this->assertRefused('Starting a recording needs the <@&4000000000000000001> role in this server.');
+        $this->assertNull(VoiceSession::forGuild(self::GUILD_ID), 'Nothing is recorded.');
+    }
+
+    public function testAMemberWithTheRoleTheServerSetMayRecord(): void
+    {
+        $this->onlyForTheRole();
+        $channel = $this->voiceChannel();
+        $this->joinsWith(resolve($this->voiceClient($channel)));
+
+        $this->record($this->interaction($channel, roles: ['4000000000000000009', '4000000000000000001']));
+
+        $this->assertSame([], $this->responses);
+        $this->assertNotNull(VoiceSession::forGuild(self::GUILD_ID));
+        $this->assertStringStartsWith('🔴 Recording <#200>.', $this->updates[0]);
+    }
+
+    public function testRefusesWhenTheMembersRolesCannotBeRead(): void
+    {
+        $this->onlyForTheRole();
+        $channel = $this->voiceChannel();
+
+        // Without knowing the roles, nobody gets in.
+        $this->record($this->interaction($channel, roles: null));
+
+        $this->assertRefused('Starting a recording needs the <@&4000000000000000001> role in this server.');
+    }
+
+    public function testSaysNothingAboutTheServersCallsToSomeoneWhoMayNotRecord(): void
+    {
+        $this->onlyForTheRole();
+        $channel = $this->voiceChannel();
+        VoiceSession::start($this->voiceClient($channel), $channel, $this->discord);
+
+        $this->record($this->interaction($channel, roles: []));
+
+        // Not that a call is on.
+        $this->assertRefused('Starting a recording needs the <@&4000000000000000001> role in this server.');
+    }
+
+    public function testEveryoneMayRecordUntilTheServerSetsARole(): void
+    {
+        // The settings of a server that never used /settings, and of one that cleared the role.
+        (new GuildSettings($this->discord->getLogger()))->save(self::GUILD_ID, GuildSettings::DEFAULTS, '777');
+        $channel = $this->voiceChannel();
+        $this->joinsWith(resolve($this->voiceClient($channel)));
+
+        $this->record($this->interaction($channel, roles: []));
+
+        $this->assertSame([], $this->responses);
+        $this->assertNotNull(VoiceSession::forGuild(self::GUILD_ID));
+    }
+
+    public function testKeepsAListOfWhoWasInTheCall(): void
+    {
+        $this->inCall('555', '666');
+        $channel = $this->voiceChannel();
+        $this->joinsWith(resolve($this->voiceClient($channel)));
+
+        $this->record($this->interaction($channel));
+
+        // The bot is not a person in the call, and the list exists from the start.
+        $this->assertSame(['555', '666'], Participants::read(VoiceSession::forGuild(self::GUILD_ID)->directory));
+    }
+
     public function testRefusesWhileTheBotIsStillJoiningForAnotherCall(): void
     {
         $channel = $this->voiceChannel();
@@ -471,6 +546,14 @@ final class RecordCommandTest extends CommandTestCase
         $started = is_file($this->piperRunning) ? array_map(intval(...), file($this->piperRunning, FILE_IGNORE_NEW_LINES)) : [];
 
         return array_values(array_filter($started, fn (int $pid) => posix_kill($pid, 0)));
+    }
+
+    /**
+     * The server lets only members with a role record.
+     */
+    private function onlyForTheRole(): void
+    {
+        (new GuildSettings($this->discord->getLogger()))->save(self::GUILD_ID, [...GuildSettings::DEFAULTS, 'record_role' => '4000000000000000001'], '777');
     }
 
     private function record(object $interaction): void

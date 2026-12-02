@@ -54,13 +54,15 @@
 | `language` | `auto`, or a whisper language code such as `en` or `pt`. With `auto`, whisper detects the language of everything said first, which makes the bot answer a second or two later. |
 | `voice` | The name of a voice in the same folder as `PIPER_MODEL`, e.g. `pt_BR-faber-medium` for `pt_BR-faber-medium.onnx`, or `af_bella` for Kokoro's `af_bella.onnx`. Discord lists the installed voices while you type it, and the ones that have what you typed in their name or in the simple name shown: `en_US-lessac-medium` is shown as `Lessac (en_US, medium)`, and Kokoro's `af_heart` as `Heart (American English, female)`. Up to 25 are listed; the name that is saved is the file's. |
 | `model` | `haiku` (Haiku 5.5), `sonnet` or `opus`. It answers in the server's calls, writes their summaries, and answers `/recall`. |
-| `reset` | Goes back to the `.env` defaults. Other options given with it are applied after it. |
+| `record_role` | A role of the server. Only members with it can use `/record` and `/meet`; they are refused otherwise, and the refusal names the role. Until one is set, everyone can, as before. `@everyone` is refused: use `record_anyone` for that. The bot checks the role of the member Discord sent with the command, so it holds whoever can see the command. |
+| `record_anyone` | `true` lets everyone use `/record` and `/meet` again: it clears `record_role`. Giving it with `record_role` is refused. |
+| `reset` | Goes back to the `.env` defaults, except `record_role`, which stays: use `record_anyone` to open `/record` and `/meet` to everyone again. Other options given with it are applied after it. |
 
 Without options, `/settings` shows the server's settings and which of them are the defaults. An invalid value is refused with what is allowed instead, e.g. the list of installed voices, and then nothing is changed. Only whoever used `/settings` sees its replies.
 
 Changes apply from the next `/record` or `/meet`: a call in progress keeps the settings it started with.
 
-Only members with the **Manage Server** permission can use `/settings`. Discord doesn't show it to anyone else, and the bot also checks the permission itself, because server admins can change who sees a command (Server Settings → Integrations).
+The settings are kept in the `guild_settings` table of the statistics database. `record_role` is added to the table the first time it is read after an update, so nothing needs to be migrated. Only members with the **Manage Server** permission can use `/settings`. Discord doesn't show it to anyone else, and the bot also checks the permission itself, because server admins can change who sees a command (Server Settings → Integrations).
 
 Any `language` other than `en` needs a multilingual whisper model: `ggml-base.bin`, not `ggml-base.en.bin`. A voice has to be downloaded into `PIPER_MODEL`'s folder before a server can choose it, like in step 4 of the [setup](../README.md#setup-on-windows-wsl2).
 

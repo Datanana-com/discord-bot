@@ -2,9 +2,9 @@
 
 [← Back to the README](../README.md)
 
-`/record` joins your voice channel, records it, and lets everyone in it talk to Claude:
+`/record` joins your voice channel (when the server has set a `record_role` with `/settings`, only members with that role can use it), records it, and lets everyone in it talk to Claude:
 
-1. Each speaker is recorded to their own WAV file in `recordings/<server id>/<date>/`, next to a `transcript.txt` of the call.
+1. Each speaker is recorded to their own WAV file in `recordings/<server id>/<date>/`, next to a `transcript.txt` of the call and a `participants.txt` of who was in it (see [Recall](recall.md)).
 2. When someone stops talking (and, with the whisper server, a little before: see [Interrupting the bot, and pauses](#interrupting-the-bot-and-pauses)), what they said is transcribed on your machine with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). For as long as there is a call, the bot keeps a `whisper-server` running that has the model loaded, which, with a GPU, transcribes a short question in about 0.1 to 0.3 s instead of the 0.5 to 0.9 s that starting `whisper-cli` for it takes: see `WHISPER_SERVER_BINARY` in [Configuration](configuration.md#configuration).
 3. If it mentions the wake word ("Claude" by default), the transcript of the whole call so far is sent to Claude through the [Claude Code CLI](https://code.claude.com/docs/en/headless), so it uses the Claude subscription you're logged in with instead of an API key.
 4. Claude's answer is spoken back into the call with [Piper](https://github.com/OHF-Voice/piper1-gpl), sentence by sentence while Claude is still writing it, and posted in the text channel once it is whole, in several messages when it doesn't fit in one. Each spoken sentence is saved as a `claude-<n>.ogg` file next to the recordings; a sentence that was made and then not spoken, because the call ended, or its person opted out or talked over the answer, is not.

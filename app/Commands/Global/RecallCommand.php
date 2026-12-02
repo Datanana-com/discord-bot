@@ -7,6 +7,7 @@ namespace App\Commands\Global;
 use App\CommandAbstract;
 use App\Settings\GuildSettings;
 use App\Voice\Claude;
+use App\Voice\Participants;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Application\Command\Option;
 use Discord\Parts\Interactions\Interaction;
@@ -58,12 +59,13 @@ final class RecallCommand extends CommandAbstract
     {
         $guildId = $interaction->guild_id;
         $question = trim((string) $interaction->data?->options?->get('name', 'question')?->value);
-        [$calls, $leftOut] = $guildId === null ? [[], null] : self::calls($guildId);
+        // Only the calls the person was in: checked here, where the calls are read, and not by who is shown the command.
+        [$calls, $leftOut] = $guildId === null ? [[], null] : self::calls($guildId, $interaction->user?->id === null ? null : (string) $interaction->user->id);
 
         $problem = match (true) {
             $guildId === null => 'Use /recall in a server.',
             $question === '' => 'Ask a question, e.g. `/recall question: what did we decide about the launch date?`',
-            $calls === [] => 'Nothing has been recorded in this server yet.',
+            $calls === [] => 'There are no saved calls you can ask about in this server yet.',
             default => null,
         };
 
@@ -122,9 +124,12 @@ final class RecallCommand extends CommandAbstract
      * A call is never skipped to fit an older, shorter one in: Claude gets the server's latest
      * calls, with none missing in between.
      *
+     * Only the calls whoever asked was in. A call from before who was in it was kept has no such list, and is open to
+     * everyone in the server, as it was when it was recorded.
+     *
      * @return array{list<string>, string|null} The calls, and what to tell whoever asked when not all of them fit.
      */
-    private static function calls(string $guildId): array
+    private static function calls(string $guildId, ?string $userId): array
     {
         $directory = rtrim(env('RECORDINGS_PATH', 'recordings'), '/') . "/{$guildId}";
         // Folders are named after when their call started, so the last name is the newest call.
@@ -136,7 +141,7 @@ final class RecallCommand extends CommandAbstract
             $transcript = "{$directory}/{$folder}/transcript.txt";
 
             // There is no transcript when nobody said anything.
-            if (preg_match(self::FOLDER, $folder, $started) !== 1 || ! is_file($transcript)) {
+            if (preg_match(self::FOLDER, $folder, $started) !== 1 || ! is_file($transcript) || ! Participants::allows("{$directory}/{$folder}", $userId)) {
                 continue;
             }
 

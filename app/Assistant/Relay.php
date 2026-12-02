@@ -9,6 +9,7 @@ use App\Console\ConsoleUnreachableException;
 use App\Console\Posting;
 use App\Console\Settings;
 use App\Console\State;
+use App\Support\Download;
 use Discord\Builders\MessageBuilder;
 use Discord\Discord;
 use Discord\Parts\Channel\Message;
@@ -24,8 +25,11 @@ use function React\Promise\resolve;
  * voice message says, transcribed here), the console sends them on, and the bot polls it for what is to be posted.
  * Whatever happens, the person is told in a fixed text: never silence, and never "sent" for what was not.
  *
- * Only the author's own words are sent: the text of the message, or its voice note. Embeds, forwards and other
- * attachments are never looked at. The logs hold IDs, counts and lengths, never what was said or answered.
+ * Only the author's own words are sent: the text of the message, or its voice note, and the pictures attached to it.
+ * Embeds and forwards are never looked at. A picture is not downloaded here: the console is told where Discord
+ * keeps it, and fetches it itself after checking it again. Only what the console would take is offered to it, and
+ * the person is told, picture by picture, what was left out and why. The logs hold IDs, counts and lengths, never
+ * what was said or answered, and never a link to a picture: it is signed.
  */
 final class Relay
 {
@@ -42,6 +46,18 @@ final class Relay
     private const int LEAD_MINIMUM = 200;
 
     private const string ATTACHMENT = 'reply.txt';
+
+    /** Pictures in one message. */
+    private const int MAX_PICTURES = 8;
+
+    /** A bigger picture is not sent. */
+    private const int MAX_PICTURE_BYTES = 10 * 1024 * 1024;
+
+    /** The only kinds of picture that are sent. */
+    private const array PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+    /** What the person is told when the console is older than the pictures. */
+    private const string NO_PICTURES = 'The console does not take pictures yet.';
 
     private const string ACK = '→ Assistant. The console has it. I will post the answer here.';
 
@@ -122,22 +138,75 @@ final class Relay
         $this->seen = array_slice($this->seen, -500, preserve_keys: true);
 
         $voice = VoiceMessage::isOne($message);
+        // A voice message has an attachment of its own: it is audio, not a picture.
+        [$pictures, $notes] = $voice ? [[], []] : self::pictures($message);
 
-        return $this->hear($message, $voice)
-            ->then(fn (?string $text) => $text === null ? null : $this->submit($message, $text, $voice));
+        if ($pictures !== [] || $notes !== []) {
+            ($this->log)('info', 'Relayed pictures', ['user' => (string) $message->author->id, 'images' => count($pictures), 'rejected' => count($notes)]);
+        }
+
+        return $this->hear($message, $voice, $pictures !== [], $notes)
+            ->then(fn (?string $text) => $text === null ? null : $this->submit($message, $text, $voice, $pictures, $notes));
+    }
+
+    /**
+     * What a message's attachments come to: the pictures the console may be offered, and a sentence for each
+     * attachment that is left out, with the reason.
+     *
+     * @return array{0: list<array{url: string, size: int, content_type: string}>, 1: list<string>}
+     */
+    private static function pictures(Message $message): array
+    {
+        $pictures = [];
+        $notes = [];
+        $number = 0;
+
+        foreach ($message->attachments ?? [] as $attachment) {
+            $number++;
+            $type = strtolower((string) ($attachment->content_type ?? ''));
+            $size = (int) ($attachment->size ?? 0);
+            $url = (string) ($attachment->url ?? '');
+
+            $reason = match (true) {
+                $number > self::MAX_PICTURES => 'only ' . self::MAX_PICTURES . ' pictures go in one message.',
+                ! in_array($type, self::PICTURE_TYPES, true) => 'it is not a PNG, JPEG, WebP or GIF.',
+                $size < 1 => 'its size is not known.',
+                $size > self::MAX_PICTURE_BYTES => 'it is bigger than 10 MB.',
+                ! Download::allowed($url) => 'it does not come from Discord.',
+                default => null,
+            };
+
+            if ($reason !== null) {
+                $notes[] = "Image {$number} was not sent: {$reason}";
+
+                continue;
+            }
+
+            // The place in the message, so that the console numbers its own notes the way this bot numbers theirs.
+            $pictures[] = ['url' => $url, 'size' => $size, 'content_type' => $type, 'index' => $number];
+        }
+
+        return [$pictures, $notes];
     }
 
     /**
      * What the person said, or null when they were told why it isn't sent.
      *
+     * @param bool $pictures Whether there are pictures to send, which are enough without words.
+     * @param list<string> $notes What was left out of the pictures, and why.
+     *
      * @return PromiseInterface<string|null>
      */
-    private function hear(Message $message, bool $voice): PromiseInterface
+    private function hear(Message $message, bool $voice, bool $pictures, array $notes): PromiseInterface
     {
         if (! $voice) {
             $text = trim((string) $message->content);
 
-            return $text === '' ? $this->reply($message, self::NO_TEXT)->then(fn () => null) : resolve($text);
+            if ($text !== '' || $pictures) {
+                return resolve($text);
+            }
+
+            return $this->reply($message, $notes === [] ? self::NO_TEXT : self::lines($notes) . self::NOT_SENT)->then(fn () => null);
         }
 
         return VoiceMessage::fromEnv()->transcribe($message)->then(
@@ -152,12 +221,25 @@ final class Relay
     }
 
     /**
+     * Each of the lines, ended by a line break.
+     *
+     * @param list<string> $lines
+     */
+    private static function lines(array $lines): string
+    {
+        return $lines === [] ? '' : implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * @param list<array{url: string, size: int, content_type: string}> $pictures
+     * @param list<string> $notes What was left out of the pictures, and why: the first thing the person reads.
+     *
      * @return PromiseInterface<null>
      */
-    private function submit(Message $message, string $text, bool $voice): PromiseInterface
+    private function submit(Message $message, string $text, bool $voice, array $pictures = [], array $notes = []): PromiseInterface
     {
         // What a voice message said is shown in the DM, which shows no text for it.
-        $quote = $voice ? "> 🎤 {$text}\n" : '';
+        $quote = ($voice ? "> 🎤 {$text}\n" : '') . self::lines($notes);
 
         if (mb_strlen($text) > self::MAX_TEXT) {
             return $this->reply($message, $quote . self::TOO_LONG)->then(fn () => null);
@@ -169,15 +251,48 @@ final class Relay
             'text' => $text,
             'voice' => $voice,
         ];
-        // The same message ID is the same relay: asking again after a timeout is safe.
+
+        // Left out when there are none: that is what a console from before pictures takes.
+        if ($pictures !== []) {
+            $body['images'] = $pictures;
+        }
+
+        $failed = fn (Throwable $e) => $this->reply($message, $quote . ($e instanceof ConsoleUnreachableException ? self::UNREACHABLE : self::FAILED))->then(fn () => null);
+
+        return $this->relay($body)->then(
+            function (array $answer) use ($message, $quote, $body, $text, $failed) {
+                // A console from before pictures refuses the field it does not know. The words are still sent.
+                if (isset($body['images']) && $answer['status'] === 400 && str_starts_with((string) ($answer['body']['error'] ?? ''), 'unknown field')) {
+                    if ($text === '') {
+                        return $this->reply($message, $quote . self::NO_PICTURES . ' ' . self::NOT_SENT)->then(fn () => null);
+                    }
+
+                    unset($body['images']);
+
+                    return $this->relay($body)->then(
+                        fn (array $again) => $this->answered($message, $again, $quote . self::NO_PICTURES . " So only the text was sent.\n"),
+                        $failed,
+                    );
+                }
+
+                return $this->answered($message, $answer, $quote);
+            },
+            $failed,
+        );
+    }
+
+    /**
+     * Gives the console a message. The same message ID is the same relay: asking again after a timeout is safe.
+     *
+     * @param array<string, mixed> $body
+     *
+     * @return PromiseInterface<array{status: int, body: array<string, mixed>}>
+     */
+    private function relay(array $body): PromiseInterface
+    {
         $send = fn () => $this->client->post('/hmac/relays', $body);
 
-        return $send()
-            ->catch(fn (Throwable $e) => $e instanceof ConsoleUnreachableException ? $send() : throw $e)
-            ->then(
-                fn (array $answer) => $this->answered($message, $answer, $quote),
-                fn (Throwable $e) => $this->reply($message, $quote . ($e instanceof ConsoleUnreachableException ? self::UNREACHABLE : self::FAILED))->then(fn () => null),
-            );
+        return $send()->catch(fn (Throwable $e) => $e instanceof ConsoleUnreachableException ? $send() : throw $e);
     }
 
     /**
@@ -315,6 +430,9 @@ final class Relay
             return resolve(null);
         }
 
+        // What the console left out of the pictures comes first, as it would have if it had been known at once.
+        $content = self::lines(self::notes($row['image_notes'] ?? null)) . $content;
+
         return Posting::dm($this->discord, $authorId)
             ->then(fn ($channel) => $channel->sendMessage(self::answer($this->discord, $content, (string) $channel->id, $messageId)))
             ->then(
@@ -330,6 +448,22 @@ final class Relay
                     ($this->log)('warning', "Could not post relay {$id}: " . $e->getMessage());
                 },
             );
+    }
+
+    /**
+     * The sentences the console says about the pictures it left out. It is a list of texts, and nothing else is trusted.
+     *
+     * @return list<string>
+     */
+    private static function notes(mixed $notes): array
+    {
+        if (! is_array($notes)) {
+            return [];
+        }
+
+        $texts = array_values(array_filter($notes, fn (mixed $note) => is_string($note) && $note !== ''));
+
+        return array_map(fn (string $note) => mb_substr($note, 0, 200), array_slice($texts, 0, self::MAX_PICTURES));
     }
 
     /**

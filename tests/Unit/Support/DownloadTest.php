@@ -133,6 +133,33 @@ final class DownloadTest extends TestCase
         $this->assertFileDoesNotExist($this->path);
     }
 
+    /**
+     * @return array<string, array{0: string, 1: bool}>
+     */
+    public static function urls(): array
+    {
+        return [
+            'the attachment host' => ['https://cdn.discordapp.com/attachments/1/2/a.png?ex=abc', true],
+            'the media host, in capitals' => ['https://MEDIA.discordapp.net/attachments/1/2/a.png', true],
+            'plain http' => ['http://cdn.discordapp.com/a.png', false],
+            'another host' => ['https://example.com/a.png', false],
+            'a host that starts like Discord\'s' => ['https://cdn.discordapp.com.example.com/a.png', false],
+            'a login in front of the host' => ['https://cdn.discordapp.com@example.com/a.png', false],
+            'a login for the host' => ['https://user:pass@cdn.discordapp.com/a.png', false],
+            'a user name alone' => ['https://user@cdn.discordapp.com/a.png', false],
+            'a password alone' => ['https://:pass@cdn.discordapp.com/a.png', false],
+            'another port' => ['https://cdn.discordapp.com:8443/a.png', false],
+            'no host' => ['file:///etc/passwd', false],
+            'not a URL' => ['https://', false],
+        ];
+    }
+
+    #[DataProvider('urls')]
+    public function testSaysWhichUrlsCanBeDownloadedFrom(string $url, bool $allowed): void
+    {
+        $this->assertSame($allowed, Download::allowed($url));
+    }
+
     public function testFailsWhenTheFileCannotBeSaved(): void
     {
         $this->expectException(RuntimeException::class);
