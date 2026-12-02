@@ -1,7 +1,7 @@
 # Runs the unit and feature tests (composer test), with code coverage, and checks the code style (Pint).
 #
-# Only when something they depend on changed: PHP code, the tests and their fixtures, the program that
-# speaks with Kokoro (kokoro/, which KokoroProgramTest runs), the dependencies, PHPUnit's configuration or Pint's. Not on draft pull requests: they run once
+# The tests run as five shards (see the jobs). Only when something they depend on changed: PHP code, the tests and their fixtures, the program that
+# speaks with Kokoro (kokoro/, which KokoroProgramTest runs), the dependencies, PHPUnit's configuration or Pint's, the workflow and its scripts. Not on draft pull requests: they run once
 # marked ready for review.
 name: Tests
 
@@ -17,6 +17,8 @@ on:
       - 'phpunit.xml'
       - 'pint.json'
       - '.github/workflows/tests.yml'
+      - '.github/scripts/**'
+      - '.github/test-weights.json'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -28,19 +30,34 @@ on:
       - 'phpunit.xml'
       - 'pint.json'
       - '.github/workflows/tests.yml'
+      - '.github/scripts/**'
+      - '.github/test-weights.json'
 
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to a pull request makes the run of the one before it pointless. Pushes to master all run.
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  tests:
+  # The suite waits on real timers (about 12.5 minutes in one process), so it runs as SHARDS on separate runners:
+  # .github/scripts/shard.php gives every test file of tests/Unit and tests/Feature to exactly one shard, balanced by
+  # .github/test-weights.json (a new file needs no entry). Each shard writes its coverage; the `tests` job below merges
+  # it and prints the same report as one run.
+  tests-shard:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
           extensions: ffi, sodium, mbstring, zip, pdo_sqlite
@@ -54,9 +71,59 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --no-progress
 
+      - name: Pick this shard's test files
+        run: php .github/scripts/shard.php ${{ matrix.shard }} 5
+
       # --fail-on-skipped: VoiceCallTest skips itself without ffmpeg or libopus, which must not go unnoticed here.
       - name: Run the tests
-        run: composer test:coverage -- --fail-on-skipped
+        run: XDEBUG_MODE=coverage php -d pcov.directory=. vendor/bin/phpunit -c phpunit.shard.xml --fail-on-skipped --coverage-php coverage/shard-${{ matrix.shard }}.cov
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage/shard-${{ matrix.shard }}.cov
+          if-no-files-found: error
+          retention-days: 1
+
+  # The check that was `tests` before the split, same name. It fails when any shard did not succeed (a skipped or
+  # cancelled shard counts as a failure, not as a pass), and prints the merged coverage: read `Lines: 100.00%` here.
+  tests:
+    needs: tests-shard
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.tests-shard.result }}
+        run: |
+          if [ "$SHARDS" != "success" ]; then
+            echo "::error::The test shards finished as '$SHARDS', not 'success'."
+            exit 1
+          fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: ffi, sodium, mbstring, zip, pdo_sqlite
+          ini-values: ffi.enable=true
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: coverage-shard-*
+          path: coverage
+          merge-multiple: true
+
+      - name: Merge the coverage
+        run: |
+          test "$(ls coverage/*.cov | wc -l)" -eq 5
+          php .github/scripts/merge-coverage.php coverage
 
   # A job of its own, so a style slip is reported next to the tests and not instead of them. Pint fixes with
   # `composer pint`; this only checks, and names the files and rules.
@@ -65,9 +132,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
           extensions: ffi, sodium, mbstring, zip, pdo_sqlite
