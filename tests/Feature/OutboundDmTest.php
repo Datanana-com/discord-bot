@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Console\Link;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ServerRequestInterface;
 use React\Http\Message\Response;
+use React\Promise\Deferred;
+use React\Promise\PromiseInterface;
 use Tests\Fixtures\FakeConsole;
+use Throwable;
 
 use function React\Async\await;
 use function React\Async\delay;
@@ -20,7 +24,9 @@ use function React\Promise\resolve;
  */
 final class OutboundDmTest extends VoiceTestCase
 {
-    use ChatsInDirectMessages;
+    use ChatsInDirectMessages {
+        fetchUser as private fetchUserFromTheTrait;
+    }
 
     private const string KEY = 'k3y-with-ünicode and 0123abcd';
 
@@ -31,6 +37,8 @@ final class OutboundDmTest extends VoiceTestCase
     private const string TEXT = "Hi Spartan, **call at 5?** @everyone <@555>\nSecond line.";
 
     private FakeConsole $console;
+
+    private ?Throwable $fetchThrows = null;
 
     private string $stateFile;
 
@@ -365,7 +373,7 @@ final class OutboundDmTest extends VoiceTestCase
         return ['forbidden' => [403], 'missing' => [404], 'not implemented' => [501]];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('notThere')]
+    #[DataProvider('notThere')]
     public function testAConsoleFromBeforeOutboundDmsMeansNothingToSendAndNoWarning(int $status): void
     {
         $link = $this->connect();
@@ -415,6 +423,128 @@ final class OutboundDmTest extends VoiceTestCase
         $this->waitUntil(fn () => $this->relayCalls() !== [], 'the relay');
 
         $this->assertCount(1, $this->relayCalls());
+    }
+
+    public function testIsSilentAboutAConsoleThatCannotBeReachedWhenListing(): void
+    {
+        $link = $this->connect();
+        $this->console->close();
+
+        await($link->outbound->deliver());
+
+        $this->assertSame([], $this->sent);
+        $this->assertSame(0, $this->countLogged('Could not send the outbound DMs'));
+    }
+
+    public function testKeepsTheDmRememberedWhenTheConsoleGoesAwayBeforeTheAcknowledgement(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::row()];
+        $this->console->response = function (ServerRequestInterface $request) {
+            if ($request->getRequestTarget() === '/hmac/outdm/ack') {
+                $this->console->close();
+
+                return (new Deferred())->promise();
+            }
+
+            return $this->route($request);
+        };
+
+        await($link->outbound->deliver());
+
+        $this->assertSame([self::TEXT], $this->sent);
+        $this->assertSame([4 => self::DISCORD_ID], $this->remembered(), 'Still remembered, so that the next poll only acknowledges.');
+    }
+
+    public function testIsSilentWhenTheConsoleGoesAwayBeforeAFailureIsReported(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::row(['to_id' => '888'])];
+        $this->console->response = function (ServerRequestInterface $request) {
+            if ($request->getRequestTarget() === '/hmac/outdm/ack') {
+                $this->console->close();
+
+                return (new Deferred())->promise();
+            }
+
+            return $this->route($request);
+        };
+
+        await($link->outbound->deliver());
+
+        $this->assertSame([], $this->sent);
+        $this->assertSame(0, $this->countLogged('Could not send the outbound DMs'));
+    }
+
+    public function testSkipsARowWithoutANumberAndSaysSo(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::row(['id' => 'four']), 'junk'];
+
+        await($link->outbound->deliver());
+
+        $this->assertSame([], $this->sent);
+        $this->assertSame([], $this->ackBodies);
+        $this->assertSame(1, $this->countLogged('cannot be sent'));
+    }
+
+    public function testDoesNotAcknowledgeWhenDiscordGivesNoMessageId(): void
+    {
+        $link = $this->connect();
+        $this->sending = resolve(null);
+        $this->pending = [self::row()];
+
+        await($link->outbound->deliver());
+
+        $this->assertSame([self::TEXT], $this->sent);
+        $this->assertSame([], $this->ackBodies, 'The console ends it as maybe sent.');
+        $this->assertSame([], $this->remembered());
+        $this->assertSame(1, $this->countLogged('Discord gave no message ID'));
+    }
+
+    public function testSaysSoWhenTheConsoleWillNotTakeAnAcknowledgementAndKeepsIt(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::row()];
+        $this->ackAnswer = [500, ['code' => 'internal']];
+
+        await($link->outbound->deliver());
+
+        $this->assertSame(1, $this->countLogged('Could not acknowledge outbound DM 4: HTTP status 500'));
+    }
+
+    public function testSaysSoWhenSomethingBreaksWhileSending(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::row()];
+        $this->fetchThrows = new \RuntimeException('boom');
+
+        await($link->outbound->deliver());
+
+        $this->assertSame([], $this->sent);
+        $this->assertSame(1, $this->countLogged('Could not send the outbound DMs: boom'));
+    }
+
+    public function testAsksOnlyOnceAtATime(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::row()];
+
+        $first = $link->outbound->deliver();
+        $second = $link->outbound->deliver();
+        await($first);
+        await($second);
+
+        $this->assertCount(1, $this->sent);
+    }
+
+    protected function fetchUser(string $id): PromiseInterface
+    {
+        if ($this->fetchThrows !== null) {
+            throw $this->fetchThrows;
+        }
+
+        return $this->fetchUserFromTheTrait($id);
     }
 
     /**
