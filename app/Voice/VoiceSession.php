@@ -117,10 +117,11 @@ final class VoiceSession
     /**
      * Seconds someone has, after a sentence that only called the bot, to start saying what they want from it.
      * People pause after the name. In Sky's calls until 2026-10-08, with the bot answering in between, the next
-     * sentence started within 5 s for 4 of 17 such sentences and within 10 s for 10; a longer wait would answer
-     * what they then say to someone else.
+     * sentence started within 5 s for 4 of 17 such sentences and within 10 s for 10 (the bot was busy talking
+     * then, so the gaps may be shorter now). The window closes sooner when someone else says something: a longer
+     * wait would otherwise answer what they then say to someone else.
      */
-    private const float CALLED_SECONDS = 5.0;
+    private const float CALLED_SECONDS = 10.0;
 
     /** What the bot says before it leaves a call. */
     private const string OKAY = 'Okay.';
@@ -194,6 +195,18 @@ final class VoiceSession
      *                         said, with its time, by the number it was added as. /forget takes entries out.
      */
     private array $transcript = [];
+
+    /** @var array<int, string> Who said each entry of the transcript, by its number, for what a person said (not the bot, not a lookup). */
+    private array $by = [];
+
+    /** @var array<int, list<string>> Who was in the call when each entry was said, by its number: only they are given it. */
+    private array $present = [];
+
+    /** @var array<int, list<string>> Whose memories each answer of the bot was made from, by entry number: /forget of one of them takes it out. */
+    private array $uses = [];
+
+    /** @var array<int, true> Entries of people who opted out: kept for questions during the call, left out of everything that lasts. */
+    private array $cut = [];
 
     /** How many entries the transcript was given so far: the number of the last one. */
     private int $entries = 0;
@@ -685,8 +698,9 @@ final class VoiceSession
     /**
      * Stops recording, transcribing and answering someone in every call that isn't over, as they used /optout.
      *
-     * What they say from now on is dropped, and what was recorded of them is deleted. Their lines
-     * already in the transcript stay, and Claude is given them with the rest of the call when someone asks it.
+     * What they say from now on is dropped, and what was recorded of them is deleted. Their lines already said
+     * stay for the questions asked during the call, and Claude is given them with the rest of it. They are taken
+     * out of what outlives the call: transcript.txt, the summary and the memories (see {@see cutFromWhatLasts()}).
      */
     public static function optOut(string $userId): void
     {
@@ -694,6 +708,9 @@ final class VoiceSession
             $session->optedOut[$userId] = true;
             // Nothing of them is kept, not even that they were in the call.
             $session->forgetParticipant($userId);
+            // What they said stays for the questions of this call, which die with it, and goes out of what lasts:
+            // the file, the summary and the memories.
+            $session->cutFromWhatLasts($userId);
             // What they say next is nobody's question, whatever they said before.
             unset($session->called[$userId]);
             // Their memory is no longer used for anyone, whatever they agreed to before.
@@ -779,7 +796,10 @@ final class VoiceSession
         foreach (self::$unfinished as $session) {
             // What would have been remembered is also taken out of the transcript, which what is looked up,
             // what is answered, the summary and /recall are made from.
-            $session->removeFromTranscript(array_keys($session->said[$key] ?? []));
+            // And the answers made from a memory of one of those people, who is never told which part of it:
+            // an answer is tagged with whose memory it used, not with what it quoted. It may drop one that
+            // did not quote the forgotten part, which is the safe side.
+            $session->removeFromTranscript([...array_keys($session->said[$key] ?? []), ...$session->answersMadeFrom(Memory::people($people))]);
             unset($session->said[$key]);
             $session->forgotten[$key] = ($session->forgotten[$key] ?? 0) + 1;
             // A task made of that memory may hold what they asked to forget: it is no longer looked up.
@@ -1476,7 +1496,7 @@ final class VoiceSession
                 // Someone else in the call may have opted out since it was said, while it waited for whisper.
                 $people = $this->unlessOptedOut($people);
                 $name = $this->nameOf($userId);
-                $said = $this->remember(Lookups::personLine($name, $text), $this->unlessForgotten($people, $forgotten), $stamp);
+                $said = $this->remember(Lookups::personLine($name, $text), $this->unlessForgotten($people, $forgotten), $userId, $userId, $stamp);
 
                 // Someone said the leave phrase, and the bot is saying okay: that is the end of the call too.
                 if ($this->stopped || $this->leaving) {
@@ -1489,6 +1509,10 @@ final class VoiceSession
                 // from it. It counts for this sentence alone, whatever this one is.
                 $called = isset($this->called[$userId]) && $from - $this->called[$userId] <= self::CALLED_SECONDS;
                 unset($this->called[$userId]);
+
+                // Someone else speaking closes the window of everyone who only called the bot: what they say next
+                // may be an answer to that person, not a question for the bot.
+                $this->called = array_intersect_key($this->called, [$userId => true]);
 
                 // Before the stop phrase and the wake word: by default, it contains the wake word, and the
                 // stop phrase someone set could match it too.
@@ -1856,7 +1880,14 @@ final class VoiceSession
                 // The answer may quote a memory that isn't the one it would be remembered in: the asker's own, in a
                 // call with others, or one that was shared. So it only counts for someone alone with the bot.
                 $alone = count($people ?? []) === 1 && $sharers === [] ? $people : null;
-                $this->remember(Lookups::botLine($answer), $this->unlessForgotten($alone, $forgotten));
+                // Whose memory it was made from, so that /forget of one of them takes it out of the call again. When
+                // one of those memories was forgotten while Claude wrote it, it is not added at all.
+                $uses = $this->usedMemoriesOf($userId, $basis, $depends, $among);
+
+                if (! $this->forgottenSince($uses, $forgotten)) {
+                    $this->remember(Lookups::botLine($answer), $this->unlessForgotten($alone, $forgotten), $userId, uses: $uses);
+                }
+
                 $this->post("> **{$name}:** {$question}\n{$answer}");
 
                 // Telling what was looked up is the end of that question, which already counted as answered
@@ -2238,7 +2269,7 @@ final class VoiceSession
             'Transcript of the voice call so far',
             // Taken once it is the task's turn, in one step with whether it is still wanted. It is empty
             // when /forget took everything out of it. Of a long call it is given the end: see Lookups::recent().
-            fn (): ?string => $wanted() ? implode("\n", $this->transcript) : null,
+            fn (): ?string => $wanted() ? implode("\n", $this->linesFor($userId)) : null,
             $hard,
         );
         // Kept to stop it, for as long as it isn't over.
@@ -2296,7 +2327,7 @@ final class VoiceSession
         // arrives, as it may hold what was said in the call meanwhile, or what a memory of someone else said,
         // and not once their memory was forgotten since they asked.
         $alone = $alone !== null && $this->group($userId) === $alone && $this->sharers($userId) === [] ? $this->unlessForgotten($alone, $forgotten) : null;
-        $this->remember(Lookups::line($name, $answer), $alone);
+        $this->remember(Lookups::line($name, $answer), $alone, $userId, uses: $this->usedMemoriesOf($userId, $madeFrom['basis'], $madeFrom['depends'], $madeFrom['among']));
 
         return $this->post("> **{$name}:** {$question}\n{$answer}", suppressEmbeds: true)->then(function () use ($answer, $userId, $name, $question, $alone, $forgotten, $found, $madeFrom, $wanted) {
             // It waits its turn like an utterance does, so it never talks over an answer. By then, someone may
@@ -2350,7 +2381,7 @@ final class VoiceSession
      */
     private function say(string $sentence, string $userId): PromiseInterface
     {
-        $this->remember("Claude: {$sentence}", null);
+        $this->remember("Claude: {$sentence}", null, $userId);
         $oggPath = sprintf('%s/claude-%d.ogg', $this->directory, ++$this->files);
         $said = $this->synthesize($sentence, $oggPath);
 
@@ -2374,8 +2405,14 @@ final class VoiceSession
 
         $asking = microtime(true);
         $prompt = "Transcript of the voice call:\n\n" . trim(file_get_contents($transcript)) . "\n\nSummarize the call.";
+        $cut = count($this->cut);
 
-        return $this->claude->ask($prompt, self::SUMMARY_PROMPT)->then(function (string $summary) use ($asking) {
+        return $this->claude->ask($prompt, self::SUMMARY_PROMPT)->then(function (string $summary) use ($asking, $cut) {
+            // Someone opted out while Claude wrote it: it may hold what they said, so it is made again without it.
+            if (count($this->cut) !== $cut) {
+                return $this->summarize();
+            }
+
             if ($summary === '') {
                 throw new RuntimeException('Claude gave an empty summary.');
             }
@@ -2404,7 +2441,7 @@ final class VoiceSession
         // Telling what was looked up has no memory in it: it tells what was found, so there is nothing in it
         // for a web page to make it repeat.
         if ($lookedUp !== null) {
-            return "Transcript of the voice call so far:\n\n{$this->conversation()}\n\n" . Lookups::telling($name, $lookedUp);
+            return "Transcript of the voice call so far:\n\n{$this->conversation($userId)}\n\n" . Lookups::telling($name, $lookedUp);
         }
 
         $remembered = '';
@@ -2431,7 +2468,7 @@ final class VoiceSession
             }
         }
 
-        return $remembered . "Transcript of the voice call so far:\n\n{$this->conversation($unwritten ? $said : null)}\n\n" . Lookups::asking($name, $said);
+        return $remembered . "Transcript of the voice call so far:\n\n{$this->conversation($userId, $unwritten ? $said : null)}\n\n" . Lookups::asking($name, $said);
     }
 
     /**
@@ -2440,11 +2477,118 @@ final class VoiceSession
      * the end: see {@see Lookups::recent()}. It is taken in the same step as who is in the call and whose memory
      * may be used are checked, with nothing to wait for in between.
      *
+     * @param string $asker Who it is for: only what was said while they were in the call (see {@see linesFor()}).
      * @param string|null $next The entry that is added to it next, when it is not in it yet.
      */
-    private function conversation(?string $next = null): string
+    private function conversation(string $asker, ?string $next = null): string
     {
-        return Lookups::recent(implode("\n", $next === null ? $this->transcript : [...$this->transcript, $next]));
+        $lines = $this->linesFor($asker);
+
+        return Lookups::recent(implode("\n", $next === null ? $lines : [...$lines, $next]));
+    }
+
+    /**
+     * The entries of the transcript that someone may be given: the ones said while they were in the call. Someone
+     * who joins late is not given what was said before, and someone who left and came back is not given what was
+     * said meanwhile. An entry with no record of who was there (none, in a real call) is given to everyone.
+     *
+     * @return list<string>
+     */
+    private function linesFor(string $asker): array
+    {
+        $lines = [];
+
+        foreach ($this->transcript as $entry => $line) {
+            if (! isset($this->present[$entry]) || in_array($asker, $this->present[$entry], true)) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Whose memories an answer is made from: the asker's own when it was let in, the ones shared with the call
+     * and the people of a group memory. Only people: which memory, and which part of it, is not kept.
+     *
+     * @param list<string> $depends Whose shared memories it was made from.
+     * @param list<string>|null $among Whose group memory it was made from, when it was from one.
+     * @return list<string>
+     */
+    private function usedMemoriesOf(string $userId, ?string $basis, array $depends, ?array $among): array
+    {
+        return array_values(array_unique([...($basis !== null ? [$userId] : []), ...$depends, ...($among ?? [])]));
+    }
+
+    /**
+     * Whether one of the memories an answer was made from was forgotten since Claude was asked.
+     *
+     * @param list<string> $uses
+     * @param array<string, int> $forgotten How often each memory had been forgotten when Claude was asked.
+     */
+    private function forgottenSince(array $uses, array $forgotten): bool
+    {
+        foreach ($uses as $person) {
+            if (($this->forgotten[$person] ?? 0) !== ($forgotten[$person] ?? 0)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The entries of the answers that were made from the memory of all these people: a person's, or a group's.
+     *
+     * @param list<string> $people
+     * @return list<int>
+     */
+    private function answersMadeFrom(array $people): array
+    {
+        return array_keys(array_filter($this->uses, fn (array $uses) => array_diff($people, $uses) === []));
+    }
+
+    /**
+     * Takes what someone said out of what outlives the call: transcript.txt (so the summary, which is made from
+     * it) and the memories made from what was said. It stays in what the call holds for questions asked during
+     * it, which die with the call. What Claude answered when it was asked about it is not looked for.
+     */
+    private function cutFromWhatLasts(string $userId): void
+    {
+        $entries = array_keys($this->by, $userId, true);
+
+        if ($entries === []) {
+            return;
+        }
+
+        foreach ($entries as $entry) {
+            $this->cut[$entry] = true;
+
+            foreach (array_keys($this->said) as $key) {
+                unset($this->said[$key][$entry]);
+            }
+        }
+
+        $this->said = array_filter($this->said, fn (array $lines) => $lines !== []);
+        $this->writeTranscript();
+    }
+
+    /**
+     * What transcript.txt holds: the call, without what people who opted out said. The file is deleted when
+     * nothing is left of it: there is no transcript when nobody said anything.
+     */
+    private function writeTranscript(): void
+    {
+        $path = "{$this->directory}/transcript.txt";
+        $lasting = array_diff_key($this->transcript, $this->cut);
+
+        if ($lasting === []) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        } else {
+            file_put_contents($path, implode(PHP_EOL, $lasting) . PHP_EOL);
+        }
     }
 
     /**
@@ -2460,16 +2604,25 @@ final class VoiceSession
         }
 
         foreach ($entries as $entry) {
-            unset($this->transcript[$entry]);
+            unset($this->transcript[$entry], $this->by[$entry], $this->present[$entry], $this->cut[$entry], $this->uses[$entry]);
         }
 
-        $path = "{$this->directory}/transcript.txt";
+        // The file holds what the call does, entry for entry, except what was cut.
+        $this->writeTranscript();
+    }
 
-        // The file holds what the call does, entry for entry.
-        if ($this->transcript === []) {
-            unlink($path);
-        } else {
-            file_put_contents($path, implode(PHP_EOL, $this->transcript) . PHP_EOL);
+    /**
+     * Who is in the channel, for the line being added. When the voice states cannot be read the line is kept for
+     * whoever it is with alone, the safe side, so that a failure to read them is not also a failure to keep the line.
+     *
+     * @return list<string>
+     */
+    private function peopleNow(): array
+    {
+        try {
+            return self::peopleIn($this->vc->channel, (string) $this->discord->id);
+        } catch (Throwable) {
+            return [];
         }
     }
 
@@ -2477,13 +2630,26 @@ final class VoiceSession
      * Adds a line to the transcript, and to what the memory of the people who were there is updated from.
      *
      * @param list<string>|null $people Who was in the call: see {@see group()}.
+     * @param string $with Who it is said by or to, who is given it whatever the channel says: the speaker, or the person the bot answers.
+     * @param string|null $by Who said it, when a person did: it is cut from what outlives the call when they opt out.
      * @param string|null $stamp The time of the entry, when it was fixed before: see {@see askEarly()}. Now otherwise.
+     * @param list<string> $uses Whose memories an answer was made from: see {@see usedMemoriesOf()}.
      * @return string The entry it was added as, with its time.
      */
-    private function remember(string $line, ?array $people, ?string $stamp = null): string
+    private function remember(string $line, ?array $people, string $with, ?string $by = null, ?string $stamp = null, array $uses = []): string
     {
+        if ($uses !== []) {
+            $this->uses[$this->entries + 1] = $uses;
+        }
+
         $line = ($stamp ?? date('[H:i:s] ')) . $line;
         $this->transcript[++$this->entries] = $line;
+        // Who is in the channel now: only they, and who it is with, are given this line when they ask something.
+        $this->present[$this->entries] = array_values(array_unique([...$this->peopleNow(), $with]));
+
+        if ($by !== null) {
+            $this->by[$this->entries] = $by;
+        }
 
         file_put_contents("{$this->directory}/transcript.txt", $line . PHP_EOL, FILE_APPEND);
 

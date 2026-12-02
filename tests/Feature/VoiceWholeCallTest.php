@@ -223,7 +223,7 @@ final class VoiceWholeCallTest extends VoiceTestCase
         $this->assertStringContainsString("Bob: I say we ship on Friday.\nAlice: Claude, when do we ship?\n\n", $this->untimed($this->claudeCalls()[0]['prompt']));
     }
 
-    public function testSomeoneWhoJoinsLaterCanAskAboutWhatWasSaidBeforeTheyCame(): void
+    public function testSomeoneWhoJoinsLaterIsNotGivenWhatWasSaidBeforeTheyCame(): void
     {
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
         $this->inCall('555');
@@ -233,9 +233,9 @@ final class VoiceWholeCallTest extends VoiceTestCase
         $this->joins('777');
         $this->ask($vc, '777', 'Claude, what was said before I came?');
 
-        // The whole call, for everyone in it: what a person who was there from the start would remember.
+        // Only what was said while they were there: Carol came in after the first lines.
         $this->assertStringStartsWith(
-            "Transcript of the voice call so far:\n\nAlice: Hey Claude, what time is it?\nClaude: " . self::ANSWER . "\nAlice: Then I have time for a coffee.\nCarol: ",
+            "Transcript of the voice call so far:\n\nCarol: ",
             $this->untimed($this->claudeCalls()[1]['prompt']),
         );
     }

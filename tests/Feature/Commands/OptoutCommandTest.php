@@ -66,9 +66,9 @@ final class OptoutCommandTest extends CommandTestCase
         $this->runFor(0.5);
 
         $this->assertMatchesRegularExpression(
-            '/^\[[\d:]+\] Alice: Sounds good\.\n\[[\d:]+\] Bob: Sounds good\.\n$/',
+            '/^\[[\d:]+\] Bob: Sounds good\.\n$/',
             $this->transcript($session),
-            'What she said before stays in the transcript.',
+            'What she said before is taken out of the transcript, which outlives the call.',
         );
         $this->assertSame([], glob("{$session->directory}/utterances/*"));
         $this->assertSame([['user' => '555']], array_map(fn (array $context) => array_slice($context, 2), $this->logged('Skipping a speaker who opted out')));

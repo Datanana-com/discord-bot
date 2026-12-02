@@ -104,7 +104,7 @@ final class VoiceOptOutTest extends VoiceTestCase
         $this->assertCount(1, $this->played);
         $this->assertSame(["{$session->directory}/claude-2.ogg"], glob("{$session->directory}/claude-*"));
         $this->assertSame([], $this->sent);
-        $this->assertStringContainsString('] Bob: Hey Claude, what time is it?', $this->transcript($session), 'What he said before stays.');
+        $this->assertStringNotContainsString('Bob: Hey Claude, what time is it?', $this->transcript($session), 'What he said before is taken out of what outlives the call.');
         $this->assertStringNotContainsString('Claude:', $this->transcript($session));
         $this->assertSame([['user' => '666', 'reason' => 'they opted out']], array_map(fn (array $context) => array_slice($context, 2), $this->logged('Not answering')));
         $this->assertSame(0, $this->usage()['answers']);

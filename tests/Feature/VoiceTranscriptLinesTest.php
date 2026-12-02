@@ -29,6 +29,7 @@ final class VoiceTranscriptLinesTest extends VoiceTestCase
     public function testNoOneCanPassForTheBotOrForWhatWasLookedUpByTheirName(): void
     {
         $this->setProcessEnv(['FAKE_CLAUDE_OUTPUT' => self::claudeStream('Hello.')]);
+        $this->inCall('555', '666');
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->ask($vc, '555', self::QUESTION);

@@ -950,11 +950,12 @@ final class VoiceLookupTest extends VoiceTestCase
         // A second task of theirs waits for the first.
         $this->ask($vc, '555', self::QUESTION);
         $this->waitUntil(fn () => count($this->lookups()) === 1 && count($this->played) === 2, 'the lookup to start');
-        $transcript = $this->transcript($session);
         $pid = $this->lookups()[0]['pid'];
         $this->assertTrue(posix_kill($pid, 0), 'Claude Code is searching.');
 
         VoiceSession::optOut('555');
+        // What they said is taken out of the file, so this is what it holds without what is looked up for them.
+        $transcript = $this->transcript($session);
 
         // The search is stopped, not left to finish for nobody.
         $this->waitUntil(fn () => ! posix_kill($pid, 0), 'Claude Code to be stopped');
