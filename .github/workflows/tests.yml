@@ -68,7 +68,11 @@ jobs:
 
       # tests/Feature/VoiceCallTest.php plays and decodes real audio, like the bot.
       - name: Install audio tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libopus0
+        timeout-minutes: 4
+        # Timeouts and retries: an apt mirror that hangs once cost a shard 8 minutes.
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg libopus0
 
       - name: Install dependencies
         run: composer install --no-interaction --no-progress
@@ -124,8 +128,7 @@ jobs:
 
       - name: Merge the coverage
         run: |
-          test "$(ls coverage/*.cov | wc -l)" -eq 5
-          php .github/scripts/merge-coverage.php coverage
+          php .github/scripts/merge-coverage.php coverage 5
 
   # A job of its own, so a style slip is reported next to the tests and not instead of them. Pint fixes with
   # `composer pint`; this only checks, and names the files and rules.
