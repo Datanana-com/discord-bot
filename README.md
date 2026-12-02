@@ -60,7 +60,7 @@ flowchart TD
 ```
 
 - **Recordings.** Each speaker gets their own WAV file in `recordings/<server id>/<date>/`, next to a `transcript.txt` of the call and, once it ends, its `summary.md`.
-- **Wake word.** The bot answers a sentence that says "Claude", and nothing else: people in a call talk to each other, so every question needs the name, also a follow-up. "Hey Claude." and then, within five seconds, the question works too.
+- **Wake word.** The bot answers a sentence that says "Claude", and nothing else: people in a call talk to each other, so every question needs the name, also a follow-up. "Hey Claude." and then, within ten seconds, if nobody else speaks first, the question works too.
 - **The whole call.** When it is asked, Claude gets everything said in the call so far, by everyone who is heard, so "Claude, who is right?" after ten minutes of talking among yourselves has an answer.
 - **Answers** are spoken while Claude is still writing them, and posted in the text channel once whole.
 - **Interrupting.** The bot stops speaking when the person it is answering starts talking.

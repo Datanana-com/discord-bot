@@ -73,6 +73,7 @@ final class VoiceClaudeTest extends VoiceTestCase
     {
         $this->memory()->save('555', '- Is building a game called Bananas.');
         $this->usesMemoryWhenAsked('555');
+        $this->inCall('555', '666');
         VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->ask($vc, '555', 'Hey Claude, my dog is called Rex.');

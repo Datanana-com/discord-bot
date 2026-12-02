@@ -435,11 +435,11 @@ final class VoiceMemoryTest extends VoiceTestCase
         // It would be remembered in their group's memory, not in Alice's own: /forget without options is about hers.
         VoiceSession::forget('555');
         $this->assertStringContainsString('Alice: Hey Claude, my PIN is 1234.', $this->transcript($session));
+        // The answer was made with Alice's memory in reach, so it goes with it, though Bob heard it.
+        $this->assertStringNotContainsString('Claude: ', $this->transcript($session));
 
         VoiceSession::forget(['555', '666']);
-        // What Claude answered with others there was never going to be remembered: it stays.
         $this->assertStringNotContainsString('1234', $this->transcript($session), "The group's memory was forgotten too.");
-        $this->assertStringContainsString('Claude: ', $this->transcript($session));
     }
 
     public function testAMemoryForgottenWhileItIsBeingUpdatedStaysForgotten(): void

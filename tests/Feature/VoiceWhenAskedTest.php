@@ -346,10 +346,10 @@ final class VoiceWhenAskedTest extends VoiceTestCase
         $this->hearsNoAnswer($vc, $session, '555', 'Hey Claude.');
         // Bob didn't call the bot: Alice did.
         $this->hearsNoAnswer($vc, $session, '666', 'What time is it?');
-        // And she still has her few seconds.
-        $this->ask($vc, '555', 'What is the date?');
+        // But someone else spoke, so her window is closed: what she says next may be meant for Bob.
+        $this->hearsNoAnswer($vc, $session, '555', 'What is the date?');
 
-        $this->assertSame(['> **Alice:** What is the date?' . "\n" . self::ANSWER], $this->sent);
+        $this->assertSame(['only the wake word', 'Claude was not addressed', 'Claude was not addressed'], array_column($this->logged('Not answering'), 'reason'));
     }
 
     public function testCallingTheBotAgainStartsOver(): void
@@ -379,19 +379,19 @@ final class VoiceWhenAskedTest extends VoiceTestCase
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->hearsNoAnswer($vc, $session, '555', 'Hey Claude.');
-        // More than the few seconds someone has: by now they are talking to the others again.
-        $this->runFor(5.5);
+        // More than the seconds someone has: by now they are talking to the others again.
+        $this->runFor(10.5);
         $this->hearsNoAnswer($vc, $session, '555', 'What time is it?');
 
         $this->assertSame(['only the wake word', 'Claude was not addressed'], array_column($this->logged('Not answering'), 'reason'));
     }
 
-    public function testAPauseOfAFewSecondsAfterCallingTheBotIsStillInTime(): void
+    public function testAPauseOfSevenSecondsAfterCallingTheBotIsStillInTime(): void
     {
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->hearsNoAnswer($vc, $session, '555', 'Hey Claude.');
-        $this->runFor(2.5);
+        $this->runFor(7.0);
         // Half a second of speech, which is the shortest that counts: it started well within the time.
         $answers = count($this->sent);
         $this->says($vc, '555', 'What time is it?', seconds: 0.5);
@@ -405,8 +405,8 @@ final class VoiceWhenAskedTest extends VoiceTestCase
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
         $this->hearsNoAnswer($vc, $session, '555', 'Hey Claude.');
-        $this->runFor(4.0);
-        // Four seconds of speech that end more than five seconds after "Hey Claude." did, and started before that.
+        $this->runFor(8.0);
+        // Four seconds of speech that end more than ten seconds after "Hey Claude." did, and started before that.
         $this->says($vc, '555', 'What time is it in the place where my sister lives?', seconds: 4.0);
         $this->waitUntil(fn () => $this->sent !== [], 'the answer');
 
@@ -417,17 +417,18 @@ final class VoiceWhenAskedTest extends VoiceTestCase
     {
         $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
 
-        $this->hearsNoAnswer($vc, $session, '555', 'Hey Claude.');
-        // The bot is answering Bob, at length, when Alice says what she wanted: it waits its turn behind that answer.
+        // The bot is answering Bob, at length, when Alice calls it and says what she wanted: it waits its turn behind that answer.
         $speaking = new Deferred();
         $this->playing = $speaking->promise();
         $this->ask($vc, '666', 'Claude, tell us a long story.');
         $this->waitUntil(fn () => count($this->played) === 1, 'the answer to Bob to be spoken');
+        $this->says($vc, '555', 'Hey Claude.');
+        $this->waitUntil(fn () => count($this->logged('Utterance ended')) === 2, 'Alice to call the bot');
         $this->says($vc, '555', 'What time is it?');
         $this->waitUntil(fn () => count($this->logged('Utterance ended')) === 3, 'Alice to finish speaking');
-        $this->runFor(5.5);
+        $this->runFor(10.5);
 
-        // Its turn comes long after the five seconds, but she said it within them.
+        // Its turn comes long after the ten seconds, but she said it within them.
         $this->playing = null;
         $speaking->resolve(null);
         $this->waitUntil(fn () => count($this->sent) === 2, 'the answer to Alice');

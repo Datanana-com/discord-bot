@@ -415,8 +415,8 @@ final class VoiceStopAtOnceTest extends VoiceTestCase
         $this->assertCount(1, $this->claudeCalls(), 'Claude was not asked.');
         $this->assertCount(1, $this->sent);
         $this->assertCount(1, $this->played);
-        // What she said before she opted out stays in the transcript, as the docs say.
-        $this->assertStringContainsString('] Alice: ' . self::QUESTION . "\n", $this->transcript($session));
+        // What she said before she opted out is taken out of the transcript, as the docs say.
+        $this->assertStringNotContainsString('Alice: ' . self::QUESTION, $this->transcript($session));
     }
 
     public function testAQuestionIsNotAnsweredOnceTheCallStoppedWhileItWaitedForItsTurn(): void
