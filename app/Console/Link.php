@@ -67,7 +67,9 @@ final class Link
         $settings = new Settings($client, $log);
         $state = State::fromEnv($log);
 
-        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), new OwnerNotices($client, $settings, $state, $discord, $log), new OutboundDms($client, $settings, $state, $discord, $log), $discord);
+        $relay = new Relay($client, $settings, $state, $discord, $log);
+
+        return self::$current = new self($settings, $relay, new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), new OwnerNotices($client, $settings, $state, $discord, $log), new OutboundDms($client, $settings, $state, $discord, $log, $relay), $discord);
     }
 
     /**

@@ -15,6 +15,7 @@ use Tests\Fixtures\FakeConsole;
 
 use function React\Async\await;
 use function React\Async\delay;
+use function React\Promise\resolve;
 
 /**
  * An allowlisted person's DMs go to the Assistant through the bot console, and what the Assistant answers is posted
@@ -49,6 +50,9 @@ final class RelayTest extends VoiceTestCase
 
     /** @var array{0: int, 1: array<string, mixed>} What it answers to an acknowledgement. */
     private array $ackAnswer = [200, ['ok' => true, 'state' => 'delivered']];
+
+    /** @var list<array<string, mixed>> What the console says is ready to be sent as an outbound DM. */
+    private array $outbound = [];
 
     protected function setUp(): void
     {
@@ -105,6 +109,8 @@ final class RelayTest extends VoiceTestCase
             $target === '/hmac/relays' => self::json(...$this->relayAnswer),
             $target === '/hmac/relays?pending=1' => self::json(200, ['relays' => $this->pending]),
             $target === '/hmac/relays/ack' => self::json(...$this->ackAnswer),
+            $target === '/hmac/outdm?pending=1' => self::json(200, ['dms' => $this->outbound]),
+            $target === '/hmac/outdm/ack' => self::json(200, ['ok' => true]),
             default => self::json(404, ['error' => 'no route', 'code' => 'no_route']),
         };
     }
@@ -1169,5 +1175,164 @@ Seen."], $this->sent);
 
         $this->assertSame(['The console refused that message. ' . self::NOT_SENT], $this->sent);
         $this->assertCount(1, $this->relayed(), 'Not asked again.');
+    }
+
+    /**
+     * @return int How many typing indicators the bot showed in the DM so far.
+     */
+    private function typingShown(): int
+    {
+        return count(array_filter($this->events, fn (string $event) => $event === 'typing 555'));
+    }
+
+    public function testShowsTypingFromTheRelayAndKeepsShowingItWhileTheAnswerIsAwaited(): void
+    {
+        $this->connect();
+
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->assertSame(['sent 555', 'typing 555'], $this->events, 'Typing starts when the console has the message.');
+        $this->assertContains(8.0, $this->timers->pending(), 'Discord shows an indicator for about 10 seconds: it is sent again.');
+        $this->assertContains(600.0, $this->timers->pending(), 'And it ends by itself.');
+
+        $this->timers->elapse(8.0);
+        $this->timers->elapse(8.0);
+
+        $this->assertSame(3, $this->typingShown());
+        $this->assertSame([['user' => '555']], $this->logged('Showing typing for a relay'));
+        $this->assertSame([], $this->loggedProblems());
+    }
+
+    public function testShowsNoTypingForAMessageTheConsoleDidNotTake(): void
+    {
+        $this->connect();
+        $this->relayAnswer = [429, ['error' => 'cap', 'code' => 'too_many_open']];
+
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the notice');
+
+        $this->assertSame(0, $this->typingShown());
+        $this->assertNotContains(8.0, $this->timers->pending());
+    }
+
+    public function testShowsNoTypingForAMessageTheConsoleAlreadyHad(): void
+    {
+        $this->connect();
+        $this->relayAnswer = [200, ['ok' => true, 'relay_id' => 7, 'state' => 'sent', 'duplicate' => true]];
+
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => count($this->calls('/hmac/relays')) === 1, 'the relay');
+        delay(0.2);
+
+        $this->assertSame(0, $this->typingShown(), 'The person was told, and shown typing, when it was first relayed.');
+    }
+
+    public function testStopsShowingTypingWhenTheAnswerIsPosted(): void
+    {
+        $link = $this->connect();
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->pending = [$this->answered()];
+
+        await($link->relay->deliver());
+
+        $this->assertSame(1, $this->typingShown());
+        $this->assertNotContains(8.0, $this->timers->pending());
+        $this->assertNotContains(600.0, $this->timers->pending());
+        $this->assertSame([['user' => '555', 'reason' => 'answered']], $this->logged('Stopped showing typing for a relay'));
+        $this->assertSame(0, $this->timers->elapse(8.0), 'Nothing is left to show typing.');
+    }
+
+    public function testStopsShowingTypingWhenTheConsoleGaveTheRelayUp(): void
+    {
+        $link = $this->connect();
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->pending = [$this->answered(['state' => 'timeout', 'reply' => null, 'notice' => 'No reply yet. Check T3.'])];
+
+        await($link->relay->deliver());
+
+        $this->assertSame(['No reply yet. Check T3.'], array_slice($this->sent, 1), 'The fixed notice is the end of the wait too.');
+        $this->assertSame([['user' => '555', 'reason' => 'answered']], $this->logged('Stopped showing typing for a relay'));
+        $this->assertNotContains(8.0, $this->timers->pending());
+    }
+
+    public function testKeepsShowingTypingWhileTheConsoleHasNothingForIt(): void
+    {
+        $link = $this->connect();
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        // The answer of another message, which is posted in its own place.
+        $this->pending = [$this->answered(['id' => 8, 'discord_message_id' => '1100000000000000009'])];
+
+        await($link->relay->deliver());
+
+        $this->assertContains(8.0, $this->timers->pending(), 'Its own answer has not come.');
+        $this->assertSame([], $this->logged('Stopped showing typing for a relay'));
+    }
+
+    public function testStopsShowingTypingByItselfAfterTenMinutes(): void
+    {
+        $this->connect();
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+
+        $this->timers->elapse(600.0);
+
+        $this->assertNotContains(8.0, $this->timers->pending());
+        $this->assertSame([['user' => '555', 'reason' => 'cap']], $this->logged('Stopped showing typing for a relay'));
+        $this->assertSame(['sent 555', 'typing 555'], $this->events, 'Silently: nothing is said in the DM.');
+        $this->assertSame(0, $this->timers->elapse(8.0));
+    }
+
+    public function testStopsShowingTypingWhenTheAuthorMayNoLongerRelay(): void
+    {
+        $link = $this->connect();
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->pending = [$this->answered()];
+        $this->settings = self::settings(scopes: ['todo']);
+        $this->settings['version'] = 4;
+        await($link->settings->refresh());
+
+        await($link->relay->deliver());
+
+        $this->assertSame([['user' => '555', 'reason' => 'withheld']], $this->logged('Stopped showing typing for a relay'));
+        $this->assertNotContains(8.0, $this->timers->pending(), 'Nothing of theirs is posted, so nothing is awaited.');
+    }
+
+    public function testStopsShowingTypingWhenTheAssistantSendsThemADmOfItsOwn(): void
+    {
+        $this->settings = self::settings(scopes: ['relay', 'todo', 'dm_out']);
+        $link = $this->connect();
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->sending = resolve((object) ['id' => '1200000000000000001']);
+        $this->outbound = [['id' => 4, 'to_id' => '555', 'text' => 'Done.', 'text_hash' => hash('sha256', 'Done.')]];
+
+        await($link->outbound->deliver());
+
+        $this->assertSame(['Done.'], array_slice($this->sent, 1));
+        $this->assertSame([['user' => '555', 'reason' => 'outbound']], $this->logged('Stopped showing typing for a relay'));
+        $this->assertNotContains(8.0, $this->timers->pending());
+    }
+
+    public function testAnOutboundDmToSomeoneElseLeavesTheTypingAlone(): void
+    {
+        $this->settings = self::settings(scopes: ['relay', 'todo', 'dm_out']);
+        $this->settings['allowlist'][] = ['discord_id' => '777', 'label' => 'S', 'role' => 'collaborator', 'scopes' => ['dm_out'], 'added_at' => 'x', 'added_by' => 'x'];
+        $link = $this->connect();
+        $this->write(self::SAID);
+        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->sending = resolve((object) ['id' => '1200000000000000001']);
+        $this->outbound = [['id' => 4, 'to_id' => '777', 'text' => 'Hi.', 'text_hash' => hash('sha256', 'Hi.')]];
+
+        await($link->outbound->deliver());
+
+        $this->assertContains(8.0, $this->timers->pending(), 'Their own answer has not come.');
+        $this->assertSame([], $this->logged('Stopped showing typing for a relay'));
+        // The connection of the last request is closed on the next turn of the loop.
+        delay(0.05);
     }
 }
