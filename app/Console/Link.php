@@ -6,6 +6,7 @@ namespace App\Console;
 
 use App\Assistant\OutboundDms;
 use App\Assistant\OwnerNotices;
+use App\Assistant\Progress;
 use App\Assistant\Relay;
 use App\Assistant\Todo;
 use Discord\Discord;
@@ -38,6 +39,7 @@ final class Link
         public readonly Settings $settings,
         public readonly Relay $relay,
         public readonly Todo $todo,
+        public readonly Progress $progress,
         public readonly OwnerNotices $notices,
         public readonly OutboundDms $outbound,
         private readonly Discord $discord,
@@ -65,7 +67,7 @@ final class Link
         $settings = new Settings($client, $log);
         $state = State::fromEnv($log);
 
-        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), new OwnerNotices($client, $settings, $state, $discord, $log), new OutboundDms($client, $settings, $state, $discord, $log), $discord);
+        return self::$current = new self($settings, new Relay($client, $settings, $state, $discord, $log), new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), new OwnerNotices($client, $settings, $state, $discord, $log), new OutboundDms($client, $settings, $state, $discord, $log), $discord);
     }
 
     /**

@@ -41,7 +41,7 @@ final class Settings
     {
         $entry = $this->allowlist[$userId] ?? null;
 
-        return $this->relayOn && $entry !== null && $entry['role'] === 'sky' && in_array('relay', $entry['scopes'], true);
+        return $this->relayOn && $entry !== null && self::isSkyEntry($userId, $entry) && in_array('relay', $entry['scopes'], true);
     }
 
     /**
@@ -53,7 +53,7 @@ final class Settings
     {
         $entry = $this->allowlist[$userId] ?? null;
 
-        return $entry !== null && $entry['role'] === 'sky' && in_array('relay', $entry['scopes'], true);
+        return $entry !== null && self::isSkyEntry($userId, $entry) && in_array('relay', $entry['scopes'], true);
     }
 
     /**
@@ -62,7 +62,7 @@ final class Settings
      */
     public function owner(): ?string
     {
-        $owners = array_keys(array_filter($this->allowlist, fn (array $entry) => $entry['role'] === 'sky' && in_array('relay', $entry['scopes'], true)));
+        $owners = array_keys(array_filter($this->allowlist, fn (array $entry, int|string $id) => self::isSkyEntry((string) $id, $entry) && in_array('relay', $entry['scopes'], true), ARRAY_FILTER_USE_BOTH));
 
         return count($owners) === 1 ? (string) $owners[0] : null;
     }
@@ -83,6 +83,38 @@ final class Settings
     public function todos(string $userId): bool
     {
         return in_array('todo', $this->allowlist[$userId]['scopes'] ?? [], true);
+    }
+
+    /**
+     * Whether the person is Sky, by the allowlist's role. Unknown until the first copy arrives: then nobody is.
+     */
+    public function isSky(string $userId): bool
+    {
+        $entry = $this->allowlist[$userId] ?? null;
+
+        return $entry !== null && self::isSkyEntry($userId, $entry);
+    }
+
+    /**
+     * Whether an allowlist entry is Sky: the role sky, and the Discord ID the bot is told is Sky's (SKY_DISCORD_ID).
+     * The console lets one person hold the role; the bot does not rely on that alone, and with no ID set nobody is Sky.
+     *
+     * @param array{role: string, scopes: list<string>} $entry
+     */
+    private static function isSkyEntry(string $userId, array $entry): bool
+    {
+        $sky = (string) env('SKY_DISCORD_ID', '');
+
+        return $entry['role'] === 'sky' && $sky !== '' && $sky === $userId;
+    }
+
+    /**
+     * Whether the person may be told how far features are from going live: the scope `progress`, whatever their role.
+     * Unknown until the first copy arrives, so nobody is told anything before then.
+     */
+    public function progress(string $userId): bool
+    {
+        return in_array('progress', $this->allowlist[$userId]['scopes'] ?? [], true);
     }
 
     /**

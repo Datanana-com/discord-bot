@@ -59,7 +59,7 @@ final class OwnerNoticeTest extends VoiceTestCase
         $keyFile = "{$this->recordings}/console.key";
         file_put_contents($keyFile, self::KEY . "\n");
         $this->stateFile = "{$this->recordings}/state/console.json";
-        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $keyFile, 'BOT_CONSOLE_STATE_FILE' => $this->stateFile]);
+        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $keyFile, 'BOT_CONSOLE_STATE_FILE' => $this->stateFile, 'SKY_DISCORD_ID' => '555']);
         $this->settings = self::settings();
     }
 
@@ -209,7 +209,7 @@ final class OwnerNoticeTest extends VoiceTestCase
     {
         return [
             'nobody on the list' => [[]],
-            'two owners' => [[['555', 'sky', ['relay']], ['777', 'sky', ['relay']]]],
+            'a sky that is not the ID the bot is told is Sky' => [[['777', 'sky', ['relay']]]],
             'a sky without the relay scope' => [[['555', 'sky', ['todo']]]],
             'a collaborator with the relay scope' => [[['555', 'collaborator', ['relay']]]],
         ];
@@ -231,6 +231,30 @@ final class OwnerNoticeTest extends VoiceTestCase
         $this->assertSame([], $this->sent);
         $this->assertSame([], $this->acknowledged(), 'Not acknowledged: the console still has it.');
         $this->assertSame(1, $this->countLogged('Held back notice 3'), 'Said once.');
+    }
+
+    public function testHoldsTheNoticeWhenTheBotIsToldNoIdForSky(): void
+    {
+        $this->setEnv(['SKY_DISCORD_ID' => '']);
+        $link = $this->connect();
+        $this->pending = [self::notice()];
+
+        await($link->notices->deliver());
+
+        $this->assertSame([], $this->sent);
+        $this->assertSame([], $this->acknowledged());
+    }
+
+    public function testSendsToTheIdTheBotIsToldIsSkyWhenAnotherEntryHoldsTheRoleToo(): void
+    {
+        $this->settings = self::settings([['555', 'sky', ['relay']], ['777', 'sky', ['relay']]]);
+        $link = $this->connect();
+        $this->pending = [self::notice()];
+
+        await($link->notices->deliver());
+
+        $this->assertCount(1, $this->sent);
+        $this->assertArrayNotHasKey('777', $this->dms);
     }
 
     public function testHoldsEverythingUntilTheConsolesSettingsHaveArrived(): void
