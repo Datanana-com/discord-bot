@@ -1,6 +1,7 @@
 # Runs the unit and feature tests (composer test), with code coverage, and checks the code style (Pint).
 #
-# The tests run as five shards (see the jobs). Only when something they depend on changed: PHP code, the tests and their fixtures, the program that
+# The tests run as five shards (see the jobs).
+# Only when something they depend on changed: PHP code, the tests and their fixtures, the program that
 # speaks with Kokoro (kokoro/, which KokoroProgramTest runs), the dependencies, PHPUnit's configuration or Pint's, the workflow and its scripts. Not on draft pull requests: they run once
 # marked ready for review.
 name: Tests
