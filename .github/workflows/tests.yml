@@ -6,6 +6,8 @@
 name: Tests
 
 on:
+  # By hand, for a draft pull request (which gets no automatic run) or to time the suite.
+  workflow_dispatch:
   push:
     branches: [master]
     paths:
