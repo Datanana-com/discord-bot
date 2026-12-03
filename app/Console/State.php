@@ -10,13 +10,14 @@ use Throwable;
 /**
  * What the bot keeps of its dealings with the console across a restart: how far it read the requests' status
  * changes, and which relays and owner notices it already posted but could not acknowledge yet, so that each is posted once, and
- * which outbound DMs were sent but not acknowledged yet, with the ID Discord gave them.
+ * which outbound DMs were sent but not acknowledged yet, with the ID Discord gave them, and when each person was last
+ * sent a DM by the Assistant (the window in which their replies are forwarded).
  *
  * Only numbers: no text of any message. It is a small JSON file, replaced whole (private to the bot's user).
  */
 final class State
 {
-    /** @var array{cursor: int|null, posted: list<int>, notices: list<int>, dms: array<int, string>}|null */
+    /** @var array{cursor: int|null, posted: list<int>, notices: list<int>, dms: array<int, string>, contacted: array<string, int>}|null */
     private ?array $data = null;
 
     /**
@@ -133,7 +134,26 @@ final class State
     }
 
     /**
-     * @return array{cursor: int|null, posted: list<int>, notices: list<int>, dms: array<int, string>}
+     * The Assistant just sent this person a DM: their replies may be forwarded for a while. Only the time is kept.
+     */
+    public function markContacted(string $userId): void
+    {
+        $this->load();
+        $this->data['contacted'][$userId] = time();
+        $this->data['contacted'] = array_slice(array_filter($this->data['contacted'], fn (int $at) => $at > time() - 7 * 86400), -200, preserve_keys: true);
+        $this->save();
+    }
+
+    /**
+     * Whether the Assistant sent this person a DM in the last $seconds.
+     */
+    public function contactedWithin(string $userId, int $seconds): bool
+    {
+        return ($this->load()['contacted'][$userId] ?? 0) > time() - $seconds;
+    }
+
+    /**
+     * @return array{cursor: int|null, posted: list<int>, notices: list<int>, dms: array<int, string>, contacted: array<string, int>}
      */
     private function load(): array
     {
@@ -141,7 +161,7 @@ final class State
             return $this->data;
         }
 
-        $this->data = ['cursor' => null, 'posted' => [], 'notices' => [], 'dms' => []];
+        $this->data = ['cursor' => null, 'posted' => [], 'notices' => [], 'dms' => [], 'contacted' => []];
         $json = $this->file === '' ? false : @file_get_contents($this->file);
         $decoded = $json === false ? null : json_decode($json, true);
 
@@ -152,6 +172,7 @@ final class State
                 'posted' => array_values(array_filter($decoded['posted'] ?? [], is_int(...))),
                 'notices' => array_values(array_filter($decoded['notices'] ?? [], is_int(...))),
                 'dms' => self::dms($decoded['dms'] ?? []),
+                'contacted' => array_filter(is_array($decoded['contacted'] ?? null) ? $decoded['contacted'] : [], fn ($at, $user) => is_int($at) && is_string($user) || is_int($at) && is_int($user), ARRAY_FILTER_USE_BOTH),
             ];
         }
 

@@ -58,6 +58,14 @@ final class MessageCreate extends EventAbstract
             return;
         }
 
+        // A collaborator's reply to a DM from the Assistant also goes to it, as labelled data, when that is on. They get
+        // the bot's own answer all the same.
+        $forward = Link::for($discord)?->forward;
+
+        if ($forward !== null && $forward->wants((string) $message->author->id)) {
+            $forward->handle($message);
+        }
+
         DirectChat::receive($message, $discord);
     }
 }

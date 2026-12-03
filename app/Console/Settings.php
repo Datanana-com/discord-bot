@@ -118,6 +118,17 @@ final class Settings
     }
 
     /**
+     * Whether the person's replies to the Assistant's DMs may be forwarded to it as data: the scope `forward`, and never Sky
+     * or anyone with the role sky (Sky has the relay). Unknown until the first copy arrives, so nothing is forwarded before then.
+     */
+    public function forwards(string $userId): bool
+    {
+        $entry = $this->allowlist[$userId] ?? null;
+
+        return $entry !== null && $entry['role'] !== 'sky' && ! $this->isSky($userId) && in_array('forward', $entry['scopes'], true);
+    }
+
+    /**
      * Fetches the settings. One fetch at a time; it never rejects.
      *
      * @return PromiseInterface<null>
