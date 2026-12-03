@@ -54,7 +54,7 @@ final class StateTest extends TestCase
         $state->markNoticePosted(4);
         $state->forgetNoticePosted(4);
 
-        $this->assertSame('{"cursor":41,"posted":[7],"notices":[3],"dms":[]}', file_get_contents($file));
+        $this->assertSame('{"cursor":41,"posted":[7],"notices":[3],"dms":[],"contacted":[]}', file_get_contents($file));
         $this->assertSame(0o600, fileperms($file) & 0o777);
         $this->assertFileDoesNotExist("{$file}.tmp");
 

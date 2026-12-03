@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console;
 
+use App\Assistant\Forward;
 use App\Assistant\OutboundDms;
 use App\Assistant\OwnerNotices;
 use App\Assistant\Progress;
@@ -42,6 +43,7 @@ final class Link
         public readonly Progress $progress,
         public readonly OwnerNotices $notices,
         public readonly OutboundDms $outbound,
+        public readonly Forward $forward,
         private readonly Discord $discord,
     ) {
     }
@@ -69,7 +71,7 @@ final class Link
 
         $relay = new Relay($client, $settings, $state, $discord, $log);
 
-        return self::$current = new self($settings, $relay, new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), new OwnerNotices($client, $settings, $state, $discord, $log), new OutboundDms($client, $settings, $state, $discord, $log, $relay), $discord);
+        return self::$current = new self($settings, $relay, new Todo($client, $state, $discord, $log), new Progress($client, $settings, $log), new OwnerNotices($client, $settings, $state, $discord, $log), new OutboundDms($client, $settings, $state, $discord, $log, $relay), new Forward($client, $settings, $state, $log), $discord);
     }
 
     /**

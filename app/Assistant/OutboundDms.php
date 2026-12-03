@@ -145,6 +145,9 @@ final class OutboundDms
             ->then(fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $text)))
             ->then(
                 function ($message) use ($id, $recipient) {
+                    // Their replies may be forwarded as data for a while, whether or not Discord gives an ID below.
+                    $this->state->markContacted($recipient);
+
                     // What they were waiting for in a relay may be this message: no more typing.
                     $this->relay?->stopTypingFor($recipient);
 
