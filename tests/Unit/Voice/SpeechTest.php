@@ -339,6 +339,22 @@ final class SpeechTest extends TestCase
         $this->assertFalse($speech->isRunning());
     }
 
+    public function testDoesNotHandASentenceToTheFfmpegItStoppedWhenTheCallEnds(): void
+    {
+        // Piper still speaks the last sentence when the call ends. It finishes after stop(), when the waiting ffmpeg was
+        // told to end (SIGTERM) but the event loop has not noticed that yet: it must not be handed the sentence, or the
+        // sentence fails with "fake-ffmpeg was killed by signal 15" (seen on a loaded machine, a different test each run).
+        $speech = $this->speech();
+        $speech->start("{$this->directory}/piper");
+        $this->waitUntil(fn () => count($this->pipers()) === 1);
+        $this->assertTrue($speech->isReadyToEncode(), 'An ffmpeg waits for the first sentence.');
+
+        $speech->stop();
+
+        // No loop tick has run: the process is stopped, and the loop still thinks it runs.
+        $this->assertFalse($speech->isReadyToEncode(), 'The stopped ffmpeg no longer waits for a sentence.');
+    }
+
     public function testStoppingAPiperThatFailsIsNoFailure(): void
     {
         putenv('FAKE_PIPER_FAILS_ON=cup of tea');

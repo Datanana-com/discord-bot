@@ -331,6 +331,9 @@ final class Speech
         $this->stopping = true;
         $this->cancelLoading();
         $this->waiting?->stop();
+        // It was told to end, but the event loop only notices once it has: until then it would still pass for one that
+        // waits, and the sentence Piper is still speaking would be handed to it and fail with "killed by signal 15".
+        $this->waiting = null;
         $this->piper?->end(timeout: $this->timeout);
 
         return ($this->piper?->done() ?? resolve(null))
