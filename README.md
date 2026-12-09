@@ -40,6 +40,8 @@ They are registered when `BOT_SLASH_COMMANDS` is set.
 
 `/optout`, `/optin`, `/memory`, `/forget`, `/privacy` and `/unshare` also work in a direct message with the bot.
 
+A request someone wrote to the bot in a DM that never reached the to-do list can be found in the DM's history and filed afterwards, with `composer backfill` (a list first, nothing filed until named): see [Filing what was said in a DM before](docs/direct-messages.md#filing-what-was-said-in-a-dm-before-backfillphp).
+
 ## Voice calls with Claude
 
 `/record` joins your voice channel, records it, and lets everyone in it talk to Claude. The call ends with `/stop`, when someone says "disconnect Claude", when someone disconnects the bot, or when the bot is stopped.
