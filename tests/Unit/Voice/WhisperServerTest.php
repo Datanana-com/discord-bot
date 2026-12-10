@@ -508,11 +508,13 @@ final class WhisperServerTest extends TestCase
         putenv('FAKE_WHISPER_SERVER_HEALTH_DELAY=1');
         $server = $this->server();
         $this->take($server);
-        // The server listens, and is still saying that it is healthy when the call is over.
-        delay(0.6);
+        // The call is over while the server is still saying that it is healthy: it says so itself, however long it takes to boot.
+        $this->waitUntil(fn () => file_exists($this->log) && str_contains(file_get_contents($this->log), "\nhealth\n"), 'the server to be asked whether it is healthy');
+        $pid = $this->pids()[0];
 
         $this->ends($this->giveBack($server));
-        delay(1.0);
+        // A server that is gone can't be warmed up. One that was left running answers, and is then asked to: wait for either.
+        $this->waitUntil(fn () => ! posix_kill($pid, 0) || $this->requests() !== [], 'the server to be gone, or asked to warm up');
 
         $this->assertSame([], $this->requests(), 'Nobody asked it to warm up.');
         $this->assertFalse($server->isReady());
