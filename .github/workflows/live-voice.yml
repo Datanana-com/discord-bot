@@ -4,32 +4,21 @@
 # Settings → Secrets and variables → Actions (see README.md, "Live voice test"):
 #   secrets:   DISCORD_TEST_BOT_TOKEN, DISCORD_TEST_SPEAKER_TOKEN
 #   variables: DISCORD_TEST_VOICE_CHANNEL_ID
+# Not on pull requests: the runners are this repository's own machines and a job there gets no secrets. Run it by hand
+# on a branch before merging: gh workflow run live-voice.yml --ref <branch>
 name: Live voice test
 
 on:
   workflow_dispatch:
   schedule:
     - cron: '23 4 * * *'
-  # Not on draft pull requests: they run once marked ready for review.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    # What the live test runs: the bot's code, and what it runs the bot with.
-    paths:
-      - 'app/**'
-      - 'helpers/**'
-      - 'tests/Live/**'
-      - 'tests/Fixtures/**'
-      - 'tests/*.php'
-      - 'composer.lock'
-      - '.github/workflows/live-voice.yml'
 
 permissions:
   contents: read
 
 jobs:
   configured:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, bot-ephemeral]
     outputs:
       ready: ${{ steps.check.outputs.ready }}
     steps:
@@ -54,7 +43,7 @@ jobs:
     concurrency:
       group: live-voice
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, bot-ephemeral]
     timeout-minutes: 30
     env:
       DISCORD_TEST_BOT_TOKEN: ${{ secrets.DISCORD_TEST_BOT_TOKEN }}
@@ -84,16 +73,6 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
-        with:
-          php-version: '8.5'
-          extensions: ffi, sodium, mbstring, zip, pdo_sqlite
-          ini-values: ffi.enable=true
-          coverage: none
-
-      - name: Install audio tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libopus0
-
       - name: Install dependencies
         run: composer install --no-interaction --no-progress
 
@@ -104,7 +83,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .whisper
-          key: whisper.cpp-v1.9.4-base.en-portable-server-${{ runner.os }}
+          key: whisper.cpp-v1.9.4-base.en-portable-server-${{ runner.os }}-bot-image
 
       - name: Build whisper.cpp and download its model
         if: steps.whisper-cache.outputs.cache-hit != 'true'

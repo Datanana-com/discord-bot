@@ -296,7 +296,7 @@ The tests can't tell whether the bot got slower: `composer bench` asks it a spok
 
 ### Live voice test
 
-`tests/Live` asks the bot a question in a real Discord voice call, with a second bot as the speaker. It runs in GitHub Actions every night, on demand, and on pull requests that change the bot. It needs its own private Discord server and two bot applications that nothing else uses: see [docs/development.md](docs/development.md#live-voice-test).
+`tests/Live` asks the bot a question in a real Discord voice call, with a second bot as the speaker. It runs in GitHub Actions every night and on demand. It needs its own private Discord server and two bot applications that nothing else uses: see [docs/development.md](docs/development.md#live-voice-test).
 
 ## Contributing
 

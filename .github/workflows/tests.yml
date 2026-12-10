@@ -44,6 +44,8 @@ concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Jobs run on self-hosted runners that are wiped after every job; their image carries PHP 8.5, composer, pcov,
+# ffmpeg and libopus.
 jobs:
   # The suite waits on real timers (about 12.5 minutes in one process), so it runs as SHARDS on separate runners:
   # .github/scripts/shard.php gives every test file of tests/Unit and tests/Feature to exactly one shard, balanced by
@@ -51,7 +53,7 @@ jobs:
   # it and prints the same report as one run.
   tests-shard:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, bot-ephemeral]
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -60,37 +62,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
-        with:
-          php-version: '8.5'
-          extensions: ffi, sodium, mbstring, zip, pdo_sqlite
-          ini-values: ffi.enable=true
-          coverage: pcov
-
-      # tests/Feature/VoiceCallTest.php plays and decodes real audio, like the bot.
-      # ffmpeg pulls about 60 packages; the Ubuntu mirror was slow or hung for some of five runners at once (8 minutes,
-      # then a 4 minute timeout). The .deb files are cached, so a warm run installs from disk and only a cold run, or a
-      # runner image whose package versions moved on, goes back to the mirror.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: ~/apt-debs/*.deb
-          key: apt-ffmpeg-libopus-noble-v1
-
-      - name: Install audio tools
-        timeout-minutes: 6
-        run: |
-          mkdir -p ~/apt-debs
-          APT="sudo apt-get -o Dir::Cache::archives=$HOME/apt-debs -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
-          $APT install -y --no-install-recommends ffmpeg libopus0 || { $APT update && $APT install -y --no-install-recommends ffmpeg libopus0; }
-          ffmpeg -version | head -1
-
       - name: Install dependencies
         run: composer install --no-interaction --no-progress
 
       - name: Pick this shard's test files
         run: php .github/scripts/shard.php ${{ matrix.shard }} 5
 
-      # --fail-on-skipped: VoiceCallTest skips itself without ffmpeg or libopus, which must not go unnoticed here.
+      # --fail-on-skipped: VoiceCallTest skips itself without ffmpeg or libopus (both are in the runner image), which
+      # must not go unnoticed here.
       - name: Run the tests
         run: XDEBUG_MODE=coverage php -d pcov.directory=. vendor/bin/phpunit -c phpunit.shard.xml --fail-on-skipped --coverage-php coverage/shard-${{ matrix.shard }}.cov
 
@@ -106,7 +85,7 @@ jobs:
   tests:
     needs: tests-shard
     if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, bot-ephemeral]
     timeout-minutes: 10
     steps:
       - name: Every shard passed
@@ -119,13 +98,6 @@ jobs:
           fi
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
-        with:
-          php-version: '8.5'
-          extensions: ffi, sodium, mbstring, zip, pdo_sqlite
-          ini-values: ffi.enable=true
-          coverage: none
 
       - name: Install dependencies
         run: composer install --no-interaction --no-progress
@@ -144,17 +116,10 @@ jobs:
   # `composer pint`; this only checks, and names the files and rules.
   pint:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, bot-ephemeral]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
-        with:
-          php-version: '8.5'
-          extensions: ffi, sodium, mbstring, zip, pdo_sqlite
-          ini-values: ffi.enable=true
-          coverage: none
 
       - name: Install dependencies
         run: composer install --no-interaction --no-progress
