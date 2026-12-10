@@ -1,0 +1,25 @@
+# Every job runs on this repository's own single-use runners.
+name: Runners
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/**'
+  pull_request:
+    paths:
+      - '.github/**'
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: [self-hosted, bot-ephemeral]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: No GitHub-hosted runners
+        run: bash .github/scripts/no-hosted-runners.sh
