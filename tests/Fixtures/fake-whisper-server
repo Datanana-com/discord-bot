@@ -8,7 +8,8 @@ declare(strict_types=1);
 // request at a time like the real one. Anything under another path is not found.
 //
 //   FAKE_WHISPER_SERVER_LOG          Gets, appended, its process ID, the arguments it was started with, the port it
-//                                    listens on, and a line for each /inference request and each request it refuses.
+//                                    listens on, and a line for each /health request, each /inference request and each
+//                                    request it refuses.
 //   FAKE_WHISPER_SERVER_LOAD         Seconds it takes to load its model, before it listens.
 //   FAKE_WHISPER_SERVER_HEALTH_DELAY Seconds it takes to say that it is healthy.
 //   FAKE_WHISPER_SERVER_STATUS       The HTTP status it answers requests with; anything but 200 is an error without a transcript.
@@ -91,6 +92,7 @@ while (($connection = stream_socket_accept($server, -1)) !== false) {
     }
 
     if ($method === 'GET' && $path === "{$prefix}/health") {
+        $note('health');
         usleep((int) ((float) $setting('FAKE_WHISPER_SERVER_HEALTH_DELAY') * 1_000_000));
         $answer(200, 'application/json', '{"status":"ok"}');
 
