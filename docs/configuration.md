@@ -67,3 +67,14 @@ The settings are kept in the `guild_settings` table of the statistics database. 
 Any `language` other than `en` needs a multilingual whisper model: `ggml-base.bin`, not `ggml-base.en.bin`. A voice has to be downloaded into `PIPER_MODEL`'s folder before a server can choose it, like in step 4 of the [setup](../README.md#setup-on-windows-wsl2).
 
 The settings are kept in the `guild_settings` table of `STATS_DATABASE`, one row per server. A setting that is `NULL` there is the `.env` default. When the settings can't be read, that is logged and calls start with the `.env` defaults. A `STATS_DATABASE` that can't be opened at all stops `/record` instead, as it also holds who [opted out](opting-out.md#opting-out-of-being-recorded).
+
+## Reading the testers' channel
+
+`php read-playtest.php --after <messageId>` prints, as JSON, what was written in one channel after that message. It is run by a program outside the bot; the bot itself does not listen to the channel and needs no restart. It only sends `GET` requests, so it cannot post, react or edit, and its output holds no author name or ID.
+
+| Variable | Default | |
+|---|---|---|
+| `PLAYTEST_CHANNEL_ID` | empty | The channel to read. Empty: the one text channel named `buddy-playtest` in a server `SKY_DISCORD_ID` is a member of. None, or more than one: off, with the reason in the output. |
+| `PLAYTEST_STAFF_IDS` | empty | User IDs whose messages are marked as staff replies. `SKY_DISCORD_ID` is always one. |
+
+The bot needs **View Channel** and **Read Message History** there, and the application needs the **Message Content Intent** (Discord Developer Portal, Bot). Without the intent Discord sends every text empty, and the script answers `content_hidden` instead of passing empty reports on. The channel's public threads are read too, open and archived; private threads are not. `--staff <id,id>` adds staff IDs for one run.
