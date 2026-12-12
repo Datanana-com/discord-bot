@@ -74,7 +74,7 @@ The settings are kept in the `guild_settings` table of `STATS_DATABASE`, one row
 
 | Variable | Default | |
 |---|---|---|
-| `PLAYTEST_CHANNEL_ID` | empty | The channel to read. Empty: off, Discord is not asked. |
+| `PLAYTEST_CHANNEL_ID` | empty | The channel to read. Empty: the one text channel named `buddy-playtest` in a server `SKY_DISCORD_ID` is a member of. None, or more than one: off, with the reason in the output. |
 | `PLAYTEST_STAFF_IDS` | empty | User IDs whose messages are marked as staff replies. `SKY_DISCORD_ID` is always one. |
 
-The bot needs **View Channel** and **Read Message History** there, and the application needs the **Message Content Intent** (Discord Developer Portal, Bot). Without the intent Discord sends every text empty, and the script answers `content_hidden` instead of passing empty reports on. Threads under a message are not read.
+The bot needs **View Channel** and **Read Message History** there, and the application needs the **Message Content Intent** (Discord Developer Portal, Bot). Without the intent Discord sends every text empty, and the script answers `content_hidden` instead of passing empty reports on. The channel's public threads are read too, open and archived; private threads are not. `--staff <id,id>` adds staff IDs for one run.

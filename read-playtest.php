@@ -28,8 +28,9 @@ $staff = array_values(array_filter(array_map(
     explode(',', $setting('SKY_DISCORD_ID') . ',' . $setting('PLAYTEST_STAFF_IDS')),
 )));
 
-$options = getopt('', ['after:']);
-$reader = new ChannelReader($setting('DISCORD_TOKEN'), $get, $staff);
+$options = getopt('', ['after:', 'staff:']);
+$staff = [...$staff, ...array_values(array_filter(explode(',', (string) ($options['staff'] ?? ''))))];
+$reader = new ChannelReader($setting('DISCORD_TOKEN'), $get, $staff, $setting('SKY_DISCORD_ID'));
 $result = $reader->read($setting('PLAYTEST_CHANNEL_ID'), (string) ($options['after'] ?? ''));
 
 echo json_encode($result, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
