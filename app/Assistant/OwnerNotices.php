@@ -22,7 +22,7 @@ use function React\Promise\resolve;
  * bot only lists what is ready, posts it and says it did. Four things are fixed here and nothing the console sends
  * can change them: the only recipient is the one person who may relay, which {@see Settings::owner()} works out
  * from the allowlist and a notice never names; the message is a DM and nothing else, with no mention parsed from it;
- * the only link is a console page's `#poke-N` address; and it asks for nothing: what the owner replies is an
+ * the only link is a console page's `#poke-N` address (the daily digest has none of its own, only one per ask line); and it asks for nothing: what the owner replies is an
  * ordinary DM, and the relay's rules for answering it are the same as for any other.
  *
  * It is delivered at least once, and repeated at most once: the notice's number is kept in the state file right after
@@ -33,6 +33,15 @@ final class OwnerNotices
 {
     /** What the console takes of a notice. */
     private const int MAX_TEXT = 400;
+
+    /** What the console takes of a digest: up to three asks, each with its own link, so it is longer than a notice. */
+    private const int MAX_DIGEST = 600;
+
+    /** The link a digest puts at the end of each ask line; the same address a notice may link to. */
+    private const string DIGEST_LINK = '~ https://[A-Za-z0-9.-]+(?::\d{1,5})?/#poke-\d{1,6}(?=\n)~';
+
+    /** A digest without those links: the header, up to three asks and how many wait behind them. */
+    private const string DIGEST_SHAPE = '~\ASky asks:\n(?:poke \d{1,6}: [^\n]{1,80}\n){0,3}\d{1,6} waiting behind\.\z~u';
 
     /** A console from before notices answers one of these to the list: that is "no notices", not a failure. */
     private const array NOT_THERE = [403, 404, 501];
@@ -117,8 +126,15 @@ final class OwnerNotices
         $id = $row['id'] ?? null;
         $text = $row['text'] ?? null;
         $url = $row['url'] ?? null;
+        $digest = is_string($text) && ($row['poke'] ?? null) === 0 && self::isDigest($text);
 
-        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > self::MAX_TEXT || preg_match(self::LINK_IN_TEXT, $text) === 1 || ! is_string($url) || preg_match(self::LINK, $url) !== 1) {
+        if ($digest) {
+            // The digest carries its own links, one per ask, so it has no console link of its own: the generic one
+            // (`#poke-0`) points at nothing.
+            $url = null;
+        }
+
+        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > ($digest ? self::MAX_DIGEST : self::MAX_TEXT) || (! $digest && preg_match(self::LINK_IN_TEXT, $text) === 1) || (! $digest && (! is_string($url) || preg_match(self::LINK, $url) !== 1))) {
             ($this->log)('warning', 'The console listed a notice that cannot be posted.');
 
             return resolve(null);
@@ -142,7 +158,8 @@ final class OwnerNotices
             return resolve(null);
         }
 
-        $content = "Notice from the Assistant: {$text}\n{$url}\nThis is only a notice. Nothing you write back to it approves anything.";
+        $link = $digest ? '' : "{$url}\n";
+        $content = "Notice from the Assistant: {$text}\n{$link}This is only a notice. Nothing you write back to it approves anything.";
 
         return Posting::dm($this->discord, $owner)
             ->then(fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $content)))
@@ -159,6 +176,17 @@ final class OwnerNotices
                     ($this->log)('warning', "Could not send notice {$id}: " . $e->getMessage());
                 },
             );
+    }
+
+    /**
+     * Whether a notice is the daily digest. The console's list does not name a notice's lane, so it is told by what
+     * only the digest looks like: poke 0 (checked by the caller) and exactly its text, with links on the ask lines only.
+     */
+    private static function isDigest(string $text): bool
+    {
+        $bare = preg_replace(self::DIGEST_LINK, '', $text);
+
+        return is_string($bare) && preg_match(self::DIGEST_SHAPE, $bare) === 1 && preg_match(self::LINK_IN_TEXT, $bare) !== 1;
     }
 
     /**
