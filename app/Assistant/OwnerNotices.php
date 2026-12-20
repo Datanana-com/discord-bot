@@ -126,7 +126,10 @@ final class OwnerNotices
         $id = $row['id'] ?? null;
         $text = $row['text'] ?? null;
         $url = $row['url'] ?? null;
-        $digest = is_string($text) && ($row['poke'] ?? null) === 0 && self::isDigest($text);
+        $lane = $row['lane'] ?? null;
+        // The console names the lane: when it does, that decides, whatever the words look like. A console from before
+        // the lane field is told by the shape of the digest instead.
+        $digest = is_string($text) && (is_string($lane) ? $lane === 'digest' : ($row['poke'] ?? null) === 0 && self::isDigest($text));
 
         if ($digest) {
             // The digest carries its own links, one per ask, so it has no console link of its own: the generic one
@@ -134,7 +137,7 @@ final class OwnerNotices
             $url = null;
         }
 
-        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > ($digest ? self::MAX_DIGEST : self::MAX_TEXT) || (! $digest && preg_match(self::LINK_IN_TEXT, $text) === 1) || (! $digest && (! is_string($url) || preg_match(self::LINK, $url) !== 1))) {
+        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > ($digest ? self::MAX_DIGEST : self::MAX_TEXT) || preg_match(self::LINK_IN_TEXT, $digest ? self::withoutAskLinks($text) : $text) === 1 || (! $digest && (! is_string($url) || preg_match(self::LINK, $url) !== 1))) {
             ($this->log)('warning', 'The console listed a notice that cannot be posted.');
 
             return resolve(null);
@@ -179,14 +182,20 @@ final class OwnerNotices
     }
 
     /**
-     * Whether a notice is the daily digest. The console's list does not name a notice's lane, so it is told by what
-     * only the digest looks like: poke 0 (checked by the caller) and exactly its text, with links on the ask lines only.
+     * Whether a notice without a lane is the daily digest, told by what only the digest looks like: poke 0 (checked
+     * by the caller) and exactly its text, with links on the ask lines only.
      */
     private static function isDigest(string $text): bool
     {
-        $bare = preg_replace(self::DIGEST_LINK, '', $text);
+        $bare = self::withoutAskLinks($text);
 
-        return is_string($bare) && preg_match(self::DIGEST_SHAPE, $bare) === 1 && preg_match(self::LINK_IN_TEXT, $bare) !== 1;
+        return preg_match(self::DIGEST_SHAPE, $bare) === 1 && preg_match(self::LINK_IN_TEXT, $bare) !== 1;
+    }
+
+    /** A digest's words without the one link each ask line ends in: what is left must hold no link at all. */
+    private static function withoutAskLinks(string $text): string
+    {
+        return preg_replace(self::DIGEST_LINK, '', $text) ?? $text;
     }
 
     /**

@@ -340,6 +340,44 @@ final class OwnerNoticeTest extends VoiceTestCase
         $this->assertSame(1, $this->countLogged('cannot be posted'));
     }
 
+    public function testRowOfTheDigestLaneIsSentWithoutTheGenericLinkWhateverItsWordsLookLike(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::notice(['lane' => 'digest', 'text' => 'Two asks wait.', 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
+
+        await($link->notices->deliver());
+
+        $this->assertSame(["Notice from the Assistant: Two asks wait.\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
+    }
+
+    public function testRowOfTheDigestLaneMayLinkOnlyOnItsAskLines(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::notice(['lane' => 'digest', 'text' => "One ask:\nsee https://evil.example/x\npoke 12: Pick https://console.example:8443/#poke-12", 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
+
+        await($link->notices->deliver());
+
+        $this->assertSame([], $this->sent);
+        $this->assertSame(1, $this->countLogged('cannot be posted'));
+    }
+
+    public function testTheLaneWinsOverTheShapeOfTheWords(): void
+    {
+        $link = $this->connect();
+        // The words and the poke look like the digest, but the console says it is a normal notice: it is one.
+        $this->pending = [self::notice(['lane' => 'normal', 'text' => self::DIGEST, 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
+
+        await($link->notices->deliver());
+
+        $this->assertSame([], $this->sent, 'A normal notice may not carry links in its words.');
+
+        $this->pending = [self::notice(['id' => 4, 'lane' => 'normal', 'text' => 'A build needs a decision.', 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
+
+        await($link->notices->deliver());
+
+        $this->assertSame(["Notice from the Assistant: A build needs a decision.\nhttps://console.example:8443/#poke-0\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
+    }
+
     public function testForgetsTheNoticeWhenTheConsoleHasNoSuchNoticeAnyMore(): void
     {
         $link = $this->connect();
