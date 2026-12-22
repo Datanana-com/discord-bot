@@ -24,7 +24,8 @@ use function React\Promise\resolve;
  *  - the recipient has to be on the allowlist the bot last got, with the scope `dm_out`, at the moment of sending;
  *  - the text is posted exactly as it came: the console also sends its SHA-256, and a text that does not match it is
  *    not posted;
- *  - the message is a DM and nothing else, with no mention parsed from it;
+ *  - the message is a DM and nothing else, with no mention parsed from it, and at most one picture (a PNG the console
+ *    sends along, such as the chart of a report): one that is not a PNG is left out and the words still go;
  *  - it is sent at most once. The console hands a message out once (it marks it as taken before the bot sees it), and
  *    the bot never tries a message again: one that fails is reported as failed. What the console is told is the ID
  *    Discord gave the message; that ID is kept in the state file until the console has it, so that a console that was
@@ -39,6 +40,8 @@ final class OutboundDms
 {
     /** What the console takes of a message: one Discord message. */
     private const int MAX_TEXT = 2000;
+
+    private const string PNG_START = "\x89PNG\r\n\x1a\n";
 
     /** A console from before outbound DMs answers one of these to the list: that is "nothing to send", not a failure. */
     private const array NOT_THERE = [403, 404, 501];
@@ -141,8 +144,20 @@ final class OutboundDms
             return $this->refuse($id, 'recipient_not_allowed', 'is for someone the allowlist does not let it send to');
         }
 
+        $message = Posting::builder($this->discord, $text);
+
+        if (isset($row['png'])) {
+            $png = is_string($row['png']) ? base64_decode($row['png'], true) : false;
+
+            if (is_string($png) && str_starts_with($png, self::PNG_START)) {
+                $message->addFileFromContent('chart.png', $png);
+            } else {
+                ($this->log)('warning', "Outbound DM {$id} came with a picture that is not a PNG: sent without it.", ['dm' => $id]);
+            }
+        }
+
         return Posting::dm($this->discord, $recipient)
-            ->then(fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $text)))
+            ->then(fn ($channel) => $channel->sendMessage($message))
             ->then(
                 function ($message) use ($id, $recipient) {
                     // Their replies may be forwarded as data for a while, whether or not Discord gives an ID below.
