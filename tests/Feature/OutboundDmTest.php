@@ -172,6 +172,24 @@ final class OutboundDmTest extends VoiceTestCase
         $this->assertSame(0, $this->countLogged('Second line'), 'The words are never logged.');
     }
 
+    public function testAttachesThePictureTheConsoleSendsAlongAndSendsTheWordsWithoutOneThatIsNoPng(): void
+    {
+        $link = $this->connect();
+        $png = "\x89PNG\r\n\x1a\n" . 'bars';
+        $this->pending = [self::row(['png' => base64_encode($png)])];
+
+        await($link->outbound->deliver());
+
+        $this->assertSame([['chart.png', $png]], array_map(fn (array $file) => [$file[0], $file[1]], $this->sentFiles[0]));
+
+        $this->pending = [self::row(['id' => 5, 'png' => base64_encode('GIF89a')])];
+        await($link->outbound->deliver());
+
+        $this->assertSame([self::TEXT, self::TEXT], $this->sent);
+        $this->assertSame([], $this->sentFiles[1]);
+        $this->assertSame(1, $this->countLogged('picture that is not a PNG'));
+    }
+
     public function testPollsEveryTenSecondsOnceTheBotIsReady(): void
     {
         $link = $this->connect();

@@ -121,6 +121,7 @@ The Assistant (an agent on Sky's machine) can send one DM to one person on the a
 - **Exactly the confirmed text.** The console sends the text with its SHA-256. The bot posts the text only when its own SHA-256 matches, verbatim: no wrapper, no signature, no reply reference, mentions disabled (so `@everyone` or `<@id>` in it pings no one). A text over 2000 characters, empty, or not matching is not sent (`refused` or `text_mismatch`).
 - **At most once.** The console hands a message out once and never again. The bot never retries one: a Discord failure is reported as `send_failed`. The ID Discord gave the message goes into `BOT_CONSOLE_STATE_FILE` before the console is told, and is told again until the console takes it, so a console that was down, or a restart in between, never makes it go out twice. If Discord gives no ID, the console ends it as "maybe sent" after 10 minutes.
 - **Words never logged.** The log says `Sent an outbound DM` with its number, never the text.
+- **One picture at most.** A message may come with a PNG (the chart of the Monday usage report, which the console queues without a preview, to Sky only). It is attached as `chart.png`; one that is not a PNG is left out, with a warning, and the words still go.
 - **A reply is an ordinary DM.** Only a person with role `sky` and the scope `relay` is relayed to the Assistant; anyone else's reply goes to the bot's own chat, and the Assistant does not see it.
 - A console from before outbound DMs (403, 404 or 501) means "nothing to send": nothing is logged.
 
