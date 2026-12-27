@@ -22,8 +22,10 @@ use function React\Promise\resolve;
  * bot only lists what is ready, posts it and says it did. Four things are fixed here and nothing the console sends
  * can change them: the only recipient is the one person who may relay, which {@see Settings::owner()} works out
  * from the allowlist and a notice never names; the message is a DM and nothing else, with no mention parsed from it;
- * the only link is a console page's `#poke-N` address (the daily digest has none of its own, only one per ask line); and it asks for nothing: what the owner replies is an
+ * the only link is a console page's `#poke-N` address (the daily message's is the console's front page); and it asks for nothing: what the owner replies is an
  * ordinary DM, and the relay's rules for answering it are the same as for any other.
+ *
+ * The daily message (lane `digest`) is one line, that link and one picture, with no wrapper around them.
  *
  * It is delivered at least once, and repeated at most once: the notice's number is kept in the state file right after
  * the DM is sent and before the console is told, so the one case that repeats it is the bot stopping between those
@@ -34,20 +36,17 @@ final class OwnerNotices
     /** What the console takes of a notice. */
     private const int MAX_TEXT = 400;
 
-    /** What the console takes of a digest: up to three asks, each with its own link, so it is longer than a notice. */
-    private const int MAX_DIGEST = 600;
-
-    /** The link a digest puts at the end of each ask line; the same address a notice may link to. */
-    private const string DIGEST_LINK = '~ https://[A-Za-z0-9.-]+(?::\d{1,5})?/#poke-\d{1,6}(?=\n)~';
-
-    /** A digest without those links: the header, up to three asks and how many wait behind them. */
-    private const string DIGEST_SHAPE = '~\ASky asks:\n(?:poke \d{1,6}: [^\n]{1,80}\n){0,3}\d{1,6} waiting behind\.\z~u';
-
     /** A console from before notices answers one of these to the list: that is "no notices", not a failure. */
     private const array NOT_THERE = [403, 404, 501];
 
     /** The only address a notice may link to: a page of the console's, and the number of the poke on it. */
     private const string LINK = '~^https://[A-Za-z0-9.-]+(?::\d{1,5})?/#poke-\d{1,6}\z~';
+
+    /** The daily message links to the console's front page and nowhere else. */
+    private const string FRONT_PAGE = '~^https://[A-Za-z0-9.-]+(?::\d{1,5})?/\z~';
+
+    /** A picture's name, and the bytes a file of each kind starts with. */
+    private const array PICTURES = ['~^[a-z0-9-]{1,40}\.png\z~' => "\x89PNG", '~^[a-z0-9-]{1,40}\.jpe?g\z~' => "\xFF\xD8\xFF"];
 
     /** The notice's one link is the console's `url`: a link of its own in the words would be a second one. */
     private const string LINK_IN_TEXT = '~https?://|www\.|discord\.gg|//\S~i';
@@ -82,7 +81,7 @@ final class OwnerNotices
 
         $this->polling = true;
 
-        return $this->client->get('/hmac/notices?pending=1')
+        return $this->client->get('/hmac/notices?pending=1&pictures=1')
             ->then(function (array $answer) {
                 if (in_array($answer['status'], self::NOT_THERE, true)) {
                     return null;
@@ -126,18 +125,9 @@ final class OwnerNotices
         $id = $row['id'] ?? null;
         $text = $row['text'] ?? null;
         $url = $row['url'] ?? null;
-        $lane = $row['lane'] ?? null;
-        // The console names the lane: when it does, that decides, whatever the words look like. A console from before
-        // the lane field is told by the shape of the digest instead.
-        $digest = is_string($text) && (is_string($lane) ? $lane === 'digest' : ($row['poke'] ?? null) === 0 && self::isDigest($text));
+        $digest = ($row['lane'] ?? null) === 'digest';
 
-        if ($digest) {
-            // The digest carries its own links, one per ask, so it has no console link of its own: the generic one
-            // (`#poke-0`) points at nothing.
-            $url = null;
-        }
-
-        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > ($digest ? self::MAX_DIGEST : self::MAX_TEXT) || preg_match(self::LINK_IN_TEXT, $digest ? self::withoutAskLinks($text) : $text) === 1 || (! $digest && (! is_string($url) || preg_match(self::LINK, $url) !== 1))) {
+        if (! is_int($id) || ! is_string($text) || trim($text) === '' || mb_strlen($text) > self::MAX_TEXT || preg_match(self::LINK_IN_TEXT, $text) === 1 || ! is_string($url) || preg_match($digest ? self::FRONT_PAGE : self::LINK, $url) !== 1) {
             ($this->log)('warning', 'The console listed a notice that cannot be posted.');
 
             return resolve(null);
@@ -161,11 +151,19 @@ final class OwnerNotices
             return resolve(null);
         }
 
-        $link = $digest ? '' : "{$url}\n";
-        $content = "Notice from the Assistant: {$text}\n{$link}This is only a notice. Nothing you write back to it approves anything.";
+        $content = $digest ? "{$text}\n{$url}" : "Notice from the Assistant: {$text}\n{$url}\nThis is only a notice. Nothing you write back to it approves anything.";
+        $picture = $digest ? $this->picture($id, $row['image'] ?? null) : null;
 
         return Posting::dm($this->discord, $owner)
-            ->then(fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $content)))
+            ->then(function ($channel) use ($content, $picture) {
+                $message = Posting::builder($this->discord, $content);
+
+                if ($picture !== null) {
+                    $message->addFileFromContent($picture[0], $picture[1]);
+                }
+
+                return $channel->sendMessage($message);
+            })
             ->then(
                 function () use ($id) {
                     // Before the acknowledgement: the console may be down for it, and the bot may stop meanwhile.
@@ -182,20 +180,26 @@ final class OwnerNotices
     }
 
     /**
-     * Whether a notice without a lane is the daily digest, told by what only the digest looks like: poke 0 (checked
-     * by the caller) and exactly its text, with links on the ask lines only.
+     * The daily message's picture. One that cannot be used is left out and the line still goes.
+     *
+     * @return array{0: string, 1: string}|null The file's name and its bytes.
      */
-    private static function isDigest(string $text): bool
+    private function picture(int $id, mixed $image): ?array
     {
-        $bare = self::withoutAskLinks($text);
+        $name = is_array($image) ? ($image['name'] ?? null) : null;
+        $data = is_array($image) && is_string($image['data'] ?? null) ? base64_decode($image['data'], true) : false;
 
-        return preg_match(self::DIGEST_SHAPE, $bare) === 1 && preg_match(self::LINK_IN_TEXT, $bare) !== 1;
-    }
+        if (is_string($name) && is_string($data)) {
+            foreach (self::PICTURES as $pattern => $start) {
+                if (preg_match($pattern, $name) === 1 && str_starts_with($data, $start)) {
+                    return [$name, $data];
+                }
+            }
+        }
 
-    /** A digest's words without the one link each ask line ends in: what is left must hold no link at all. */
-    private static function withoutAskLinks(string $text): string
-    {
-        return preg_replace(self::DIGEST_LINK, '', $text) ?? $text;
+        ($this->log)('warning', "Notice {$id} came without a usable picture: sent without it.", ['notice' => $id]);
+
+        return null;
     }
 
     /**
