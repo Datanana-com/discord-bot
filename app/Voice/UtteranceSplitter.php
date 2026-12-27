@@ -67,6 +67,7 @@ final class UtteranceSplitter
         private readonly ?Closure $onGaps = null,
         private readonly ?Closure $onEarly = null,
         private readonly ?Closure $onEarlyDropped = null,
+        private readonly float $earlySeconds = self::EARLY_SECONDS,
     ) {
     }
 
@@ -113,7 +114,7 @@ final class UtteranceSplitter
 
             if ($silence >= $this->silenceSeconds) {
                 $this->finish((string) $userId);
-            } elseif ($early && $this->onEarly !== null && ! $utterance['early'] && $this->silenceSeconds > self::EARLY_SECONDS && $silence >= $this->silenceSeconds - self::EARLY_SECONDS) {
+            } elseif ($early && $this->onEarly !== null && ! $utterance['early'] && $this->silenceSeconds > $this->earlySeconds && $silence >= $this->silenceSeconds - $this->earlySeconds) {
                 $this->copyEarly((string) $userId);
             }
         }

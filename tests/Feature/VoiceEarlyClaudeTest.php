@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Settings\UserSettings;
+use App\Voice\UtteranceSplitter;
 use App\Voice\VoiceSession;
 use Closure;
 use Discord\Voice\VoiceClient;
@@ -37,6 +38,10 @@ final class VoiceEarlyClaudeTest extends VoiceTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // They are asked early after 0.3 s of silence, as in the bot, and have 2.7 s until the sentence is over, not
+        // the bot's 0.3 s: on the machine the shards share, whisper and Claude Code can take longer than that.
+        $this->setEnv(['VOICE_PAUSE_SECONDS' => '3']);
+        VoiceSession::$earlySeconds = 2.7;
         $this->setEnv(['WHISPER_SERVER_BINARY' => dirname(__DIR__) . '/Fixtures/fake-whisper-server']);
         $this->setProcessEnv(['FAKE_WHISPER_SERVER_LOG' => "{$this->recordings}/whisper-server.log", 'FAKE_WHISPER_LOG' => "{$this->recordings}/whisper-cli.log"]);
 
@@ -60,6 +65,12 @@ final class VoiceEarlyClaudeTest extends VoiceTestCase
                 ($this->hook)($record);
             }
         });
+    }
+
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+        VoiceSession::$earlySeconds = UtteranceSplitter::EARLY_SECONDS;
     }
 
     public function testAsksClaudeWhileTheyPauseAndUsesTheAnswerOnceTheSentenceIsOver(): void
@@ -409,7 +420,8 @@ final class VoiceEarlyClaudeTest extends VoiceTestCase
         $this->assertSame('it was not answered', $this->logged('Dropped an early question')[0]['reason']);
         $this->assertSame([], $this->logged('Used the early question'));
         $this->assertSame([], array_filter($this->sent, fn (string $message) => str_starts_with($message, '> **Alice:**')), 'Nothing was answered.');
-        $this->assertFalse($this->isRunning($this->waitingClaudes()[0]));
+        // The line is logged before the process has ended.
+        $this->waitUntil(fn () => ! $this->isRunning($this->waitingClaudes()[0]), 'Claude Code to end');
         $this->setProperty($session, VoiceSession::class, 'leaving', false);
     }
 

@@ -94,6 +94,12 @@ use function React\Promise\resolve;
  */
 final class VoiceSession
 {
+    /**
+     * How long before the end of a sentence it is transcribed and asked early. Only tests change it: whisper and Claude
+     * Code must both be quicker than this, which a loaded machine is not within {@see UtteranceSplitter::EARLY_SECONDS}.
+     */
+    public static float $earlySeconds = UtteranceSplitter::EARLY_SECONDS;
+
     /** Personal memories shared with the call that a question's prompt holds. */
     private const int SHARED_MEMORIES = 5;
 
@@ -353,7 +359,7 @@ final class VoiceSession
         $this->left = new Deferred();
         $this->pauseSeconds = self::pauseSeconds() ?? UtteranceSplitter::SILENCE_SECONDS;
         $this->firstWords = self::firstWords() ?? 0;
-        $this->splitter = new UtteranceSplitter("{$directory}/utterances", $this->queueUtterance(...), $this->pauseSeconds, $this->logGaps(...), $this->transcriber->server === null ? null : $this->transcribeEarly(...), $this->dropEarly(...));
+        $this->splitter = new UtteranceSplitter("{$directory}/utterances", $this->queueUtterance(...), $this->pauseSeconds, $this->logGaps(...), $this->transcriber->server === null ? null : $this->transcribeEarly(...), $this->dropEarly(...), self::$earlySeconds);
     }
 
     /**
