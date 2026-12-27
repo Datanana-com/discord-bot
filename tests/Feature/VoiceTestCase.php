@@ -724,8 +724,10 @@ abstract class VoiceTestCase extends TestCase
      *
      * The loop always runs through React\Async\await(), like in the unit tests: running it with
      * Loop::run() as well would leave two runners, and await()'s one can pause mid-callback.
+     * The timeout only counts when a test fails. It is long because the shards share one machine, where starting a
+     * program can take many seconds.
      */
-    protected function waitUntil(callable $condition, string $what, float $timeout = 10.0): void
+    protected function waitUntil(callable $condition, string $what, float $timeout = 30.0): void
     {
         $done = new Deferred();
         $check = Loop::addPeriodicTimer(0.05, function () use ($condition, $done) {

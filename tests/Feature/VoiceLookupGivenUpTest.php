@@ -44,7 +44,7 @@ final class VoiceLookupGivenUpTest extends VoiceTestCase
     /**
      * The timer that ends an utterance once it fell silent is the bot's, so it only runs out here.
      */
-    protected function waitUntil(callable $condition, string $what, float $timeout = 10.0): void
+    protected function waitUntil(callable $condition, string $what, float $timeout = 30.0): void
     {
         parent::waitUntil(function () use ($condition) {
             $this->timers->elapse(0.05);

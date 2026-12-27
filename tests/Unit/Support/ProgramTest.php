@@ -67,7 +67,12 @@ final class ProgramTest extends TestCase
         $pid = $program->pid();
         $this->assertIsInt($pid);
         $this->assertTrue(posix_kill($pid, 0), 'It is the process of the program itself, not of a shell around it.');
-        $this->assertStringContainsString('sleep', (string) file_get_contents("/proc/{$pid}/cmdline"));
+        // Until the new process has started the program, it still has the command line of the one that made it.
+        $deadline = microtime(true) + 10;
+        do {
+            $command = (string) file_get_contents("/proc/{$pid}/cmdline");
+        } while (! str_contains($command, 'sleep') && microtime(true) < $deadline && usleep(10_000) === null);
+        $this->assertStringContainsString('sleep', $command);
 
         $program->stop();
         $this->ended($program);

@@ -125,7 +125,7 @@ final class OwnerNoticeTest extends VoiceTestCase
 
         return match (true) {
             $request->getMethod() === 'GET' && str_starts_with($target, '/hmac/config') => self::json(200, $this->settings),
-            $target === '/hmac/notices?pending=1' => is_int($this->pending) ? self::json($this->pending, ['error' => 'x', 'code' => 'x']) : self::json(200, ['notices' => $this->pending]),
+            $target === '/hmac/notices?pending=1&pictures=1' => is_int($this->pending) ? self::json($this->pending, ['error' => 'x', 'code' => 'x']) : self::json(200, ['notices' => $this->pending]),
             $target === '/hmac/notices/ack' => $this->acknowledging(),
             default => self::json(404, ['error' => 'no route', 'code' => 'no_route']),
         };
@@ -288,94 +288,119 @@ final class OwnerNoticeTest extends VoiceTestCase
         $this->assertSame(["Notice from the Assistant: {$text}\n" . self::URL . "\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
     }
 
-    private const string DIGEST = "Sky asks:\npoke 12: Pick the pack price https://console.example:8443/#poke-12\npoke 30: Approve the release https://console.example:8443/#poke-30\n4 waiting behind.";
+    private const string FRONT = 'https://console.example:8443/';
 
-    public function testDigestRowIsSentWithoutTheGenericPokeZeroLink(): void
+    private const string PNG = "\x89PNG\r\n\x1a\nbytes";
+
+    /**
+     * @param array<string, mixed> $with
+     *
+     * @return array<string, mixed>
+     */
+    private static function daily(array $with = []): array
+    {
+        return self::notice($with + ['lane' => 'digest', 'text' => '2 new changes.', 'poke' => 0, 'url' => self::FRONT, 'image' => ['name' => 'daily.png', 'data' => base64_encode(self::PNG)]]);
+    }
+
+    public function testSendsTheDailyMessageAsOneLineALinkAndAPicture(): void
     {
         $link = $this->connect();
-        // The console lists the digest as poke 0, with the generic address it gives every notice.
-        $this->pending = [self::notice(['text' => self::DIGEST, 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
+        $this->pending = [self::daily()];
 
         await($link->notices->deliver());
 
-        $this->assertSame(["Notice from the Assistant: " . self::DIGEST . "\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
-        $this->assertStringNotContainsString('#poke-0', $this->sent[0]);
+        $this->assertSame(["2 new changes.\n" . self::FRONT], $this->sent);
+        $this->assertSame([[['daily.png', self::PNG]]], $this->sentFiles);
         $this->assertSame([3], $this->acknowledged());
     }
 
-    public function testNormalRowKeepsItsLinkEvenAtPokeZero(): void
+    public function testAsksTheConsoleForPictures(): void
     {
         $link = $this->connect();
-        $this->pending = [self::notice(['poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
+        $targets = [];
+        $this->console->response = function (ServerRequestInterface $request) use (&$targets): Response {
+            $targets[] = $request->getRequestTarget();
+
+            return $this->route($request);
+        };
 
         await($link->notices->deliver());
 
-        $this->assertSame(["Notice from the Assistant: A build needs a decision.\nhttps://console.example:8443/#poke-0\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
+        $this->assertContains('/hmac/notices?pending=1&pictures=1', $targets);
     }
 
     /**
-     * @return array<string, array{0: string, 1: int}>
+     * @return array<string, array{mixed}>
      */
-    public static function notDigests(): array
+    public static function unusablePictures(): array
     {
         return [
-            'poke is not 0' => [self::DIGEST, 41],
-            'a link inside a title' => ["Sky asks:\npoke 12: see https://evil.example/x https://console.example:8443/#poke-12\n1 waiting behind.", 0],
-            'a link that is not a poke address' => ["Sky asks:\npoke 12: Pick https://evil.example/x\n1 waiting behind.", 0],
-            'four asks' => ["Sky asks:\n" . str_repeat("poke 1: a https://console.example:8443/#poke-1\n", 4) . '1 waiting behind.', 0],
-            'other words' => ["Hello\npoke 12: Pick https://console.example:8443/#poke-12\n1 waiting behind.", 0],
+            'none' => [null],
+            'not base64' => [['name' => 'daily.png', 'data' => '***']],
+            'not a picture' => [['name' => 'daily.png', 'data' => base64_encode('hello')]],
+            'another kind of file' => [['name' => 'daily.exe', 'data' => base64_encode(self::PNG)]],
+            'a path for a name' => [['name' => '../daily.png', 'data' => base64_encode(self::PNG)]],
+            'a jpeg name on a png' => [['name' => 'daily.jpg', 'data' => base64_encode(self::PNG)]],
         ];
     }
 
-    #[DataProvider('notDigests')]
-    public function testOnlyTheDigestMayCarryLinksInItsWords(string $text, int $poke): void
+    #[DataProvider('unusablePictures')]
+    public function testSendsTheDailyLineWithoutAPictureItCannotUse(mixed $image): void
     {
         $link = $this->connect();
-        $this->pending = [self::notice(['text' => $text, 'poke' => $poke, 'url' => 'https://console.example:8443/#poke-' . $poke])];
+        $this->pending = [self::daily(['image' => $image])];
+
+        await($link->notices->deliver());
+
+        $this->assertSame(["2 new changes.\n" . self::FRONT], $this->sent);
+        $this->assertSame([[]], $this->sentFiles);
+    }
+
+    public function testAttachesAJpegPicture(): void
+    {
+        $link = $this->connect();
+        $this->pending = [self::daily(['image' => ['name' => 'daily.jpg', 'data' => base64_encode("\xFF\xD8\xFFbytes")]])];
+
+        await($link->notices->deliver());
+
+        $this->assertSame([[['daily.jpg', "\xFF\xD8\xFFbytes"]]], $this->sentFiles);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function untrustedDailyRows(): array
+    {
+        return [
+            'a link to a poke' => [['url' => 'https://console.example:8443/#poke-12']],
+            'a link elsewhere on the site' => [['url' => 'https://console.example:8443/feed']],
+            'no link' => [['url' => null]],
+            'a link in its words' => [['text' => 'see https://evil.example/x']],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $with
+     */
+    #[DataProvider('untrustedDailyRows')]
+    public function testSendsNothingForADailyRowItCannotTrust(array $with): void
+    {
+        $link = $this->connect();
+        $this->pending = [array_merge(self::daily(), $with)];
 
         await($link->notices->deliver());
 
         $this->assertSame([], $this->sent);
-        $this->assertSame([], $this->acknowledged());
-        $this->assertSame(1, $this->countLogged('cannot be posted'));
     }
 
-    public function testRowOfTheDigestLaneIsSentWithoutTheGenericLinkWhateverItsWordsLookLike(): void
+    public function testOnlyTheDailyLaneMayLinkToTheFrontPage(): void
     {
         $link = $this->connect();
-        $this->pending = [self::notice(['lane' => 'digest', 'text' => 'Two asks wait.', 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
-
-        await($link->notices->deliver());
-
-        $this->assertSame(["Notice from the Assistant: Two asks wait.\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
-    }
-
-    public function testRowOfTheDigestLaneMayLinkOnlyOnItsAskLines(): void
-    {
-        $link = $this->connect();
-        $this->pending = [self::notice(['lane' => 'digest', 'text' => "One ask:\nsee https://evil.example/x\npoke 12: Pick https://console.example:8443/#poke-12", 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
+        $this->pending = [self::notice(['lane' => 'normal', 'url' => self::FRONT])];
 
         await($link->notices->deliver());
 
         $this->assertSame([], $this->sent);
-        $this->assertSame(1, $this->countLogged('cannot be posted'));
-    }
-
-    public function testTheLaneWinsOverTheShapeOfTheWords(): void
-    {
-        $link = $this->connect();
-        // The words and the poke look like the digest, but the console says it is a normal notice: it is one.
-        $this->pending = [self::notice(['lane' => 'normal', 'text' => self::DIGEST, 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
-
-        await($link->notices->deliver());
-
-        $this->assertSame([], $this->sent, 'A normal notice may not carry links in its words.');
-
-        $this->pending = [self::notice(['id' => 4, 'lane' => 'normal', 'text' => 'A build needs a decision.', 'poke' => 0, 'url' => 'https://console.example:8443/#poke-0'])];
-
-        await($link->notices->deliver());
-
-        $this->assertSame(["Notice from the Assistant: A build needs a decision.\nhttps://console.example:8443/#poke-0\nThis is only a notice. Nothing you write back to it approves anything."], $this->sent);
     }
 
     public function testForgetsTheNoticeWhenTheConsoleHasNoSuchNoticeAnyMore(): void
@@ -566,7 +591,7 @@ final class OwnerNoticeTest extends VoiceTestCase
         await($first);
 
         $this->assertSame([self::CONTENT], $this->sent);
-        $this->assertCount(1, array_filter($this->console->requests, fn (array $r) => $r['path'] === '/hmac/notices?pending=1'));
+        $this->assertCount(1, array_filter($this->console->requests, fn (array $r) => $r['path'] === '/hmac/notices?pending=1&pictures=1'));
     }
 
     public function testLogsAnUnexpectedFailureAndPollsAgainAfterIt(): void
