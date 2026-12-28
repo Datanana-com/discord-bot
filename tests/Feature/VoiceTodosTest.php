@@ -43,6 +43,12 @@ final class VoiceTodosTest extends VoiceTestCase
     /** @var list<array{content: string, ephemeral: bool}> What was answered to presses of the buttons. */
     private array $answers = [];
 
+    /** How many presses were told to wait for their answer. */
+    private int $acknowledged = 0;
+
+    /** @var list<mixed> The buttons each edited answer was left with. */
+    private array $buttonsLeft = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -99,6 +105,8 @@ final class VoiceTodosTest extends VoiceTestCase
         $this->assertCount(1, $this->filed);
         $this->assertSame(['voice', '555', 'fix the pause button.'], [$this->filed[0]['source'], $this->filed[0]['author_id'], $this->filed[0]['text']]);
         $this->assertStringStartsWith('Added R-7.', $this->answers[1]['content']);
+        $this->assertSame(1, $this->acknowledged, 'Filing can take longer than Discord waits.');
+        $this->assertSame([[]], $this->buttonsLeft, 'The buttons are taken off an answered draft.');
 
         // A second press adds nothing.
         $this->press($session, '555', file: true, draft: $draft);
@@ -113,7 +121,8 @@ final class VoiceTodosTest extends VoiceTestCase
 
         $this->says($vc, '555', 'Claude, create a task to fix the pause button.');
         $this->waitUntil(fn () => $this->sent !== [], 'the draft to be posted');
-        $this->press($session, '555', file: false);
+        $this->discord->emit(Event::INTERACTION_CREATE, [$this->interaction('555', "todo-drop-{$this->draftId($session)}"), $this->discord]);
+        $this->waitUntil(fn () => $this->answers !== [], 'the draft to be dropped');
 
         $this->assertSame([], $this->filed);
         $this->assertSame(VoiceTodos::DROPPED, $this->answers[0]['content']);
@@ -153,6 +162,38 @@ final class VoiceTodosTest extends VoiceTestCase
 
         $this->assertSame([], $this->drafts($session));
         VoiceSession::optIn('666');
+    }
+
+    public function testNothingIsDraftedWhenSomeoneWhoMayNotFileWasThereAndLeft(): void
+    {
+        [$session] = $this->meeting('555');
+
+        (new ReflectionMethod(VoiceSession::class, 'takeTodo'))->invoke($session, '555', 'fix the pause button', ['555', '777']);
+        $this->waitUntil(fn () => $this->sent !== [], 'the refusal to be posted');
+
+        $this->assertSame([VoiceTodos::NOT_ALLOWED], $this->sent);
+        $this->assertSame([], $this->drafts($session));
+    }
+
+    public function testNothingIsDraftedWhenWhoWasThereIsNotKnown(): void
+    {
+        [$session] = $this->meeting('555');
+
+        (new ReflectionMethod(VoiceSession::class, 'takeTodo'))->invoke($session, '555', 'fix the pause button', null);
+        $this->waitUntil(fn () => $this->sent !== [], 'the refusal to be posted');
+
+        $this->assertSame([VoiceTodos::NOT_ALLOWED], $this->sent);
+        $this->assertSame([], $this->drafts($session));
+    }
+
+    public function testAQuestionAboutTheToDoListIsStillAQuestion(): void
+    {
+        [$session, $vc] = $this->meeting('555');
+
+        $this->says($vc, '555', 'Claude, what is on the to-do list?');
+        $this->waitUntil(fn () => $this->claudeCalls() !== [] && $this->sent !== [], 'Claude to be asked');
+
+        $this->assertSame([], $this->drafts($session));
     }
 
     public function testNoAudioIsKeptAndTheTranscriptGoesWithTheCall(): void
@@ -289,9 +330,14 @@ final class VoiceTodosTest extends VoiceTestCase
 
             return resolve(null);
         });
-        $interaction->method('acknowledge')->willReturn(resolve(null));
+        $interaction->method('acknowledge')->willReturnCallback(function (): PromiseInterface {
+            $this->acknowledged++;
+
+            return resolve(null);
+        });
         $interaction->method('updateOriginalResponse')->willReturnCallback(function (MessageBuilder $message): PromiseInterface {
             $this->answers[] = ['content' => $message->getContent(), 'ephemeral' => false];
+            $this->buttonsLeft[] = $message->jsonSerialize()['components'] ?? null;
 
             return resolve(null);
         });

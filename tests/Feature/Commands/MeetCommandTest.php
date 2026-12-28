@@ -183,6 +183,28 @@ final class MeetCommandTest extends CommandTestCase
         $this->assertStringStartsWith('To-dos by voice need everyone invited', $this->responses[0]['content']);
     }
 
+    public function testRefusesToDosByVoiceToSomeoneWhoMayNotFileThem(): void
+    {
+        $this->consoleAllows('666');
+
+        $this->meet(['666'], todos: true);
+        Link::reset();
+
+        $this->assertSame([], $this->channels->made);
+        $this->assertStringStartsWith('To-dos by voice need everyone invited', $this->responses[0]['content']);
+    }
+
+    public function testAMeetingNotAskedForToDosTakesNone(): void
+    {
+        $this->joinsWith(resolve($this->voiceClient($this->channels->channel)));
+
+        $this->meet(['666'], todos: false);
+
+        $this->assertStringNotContainsString('To-dos', $this->updates[0]);
+        $this->assertStringNotContainsString('To-dos', $this->invitations[0]['content']);
+        $this->assertNull((new ReflectionProperty(VoiceSession::class, 'todos'))->getValue(VoiceSession::forGuild(self::GUILD_ID)));
+    }
+
     public function testSaysThatToDosByVoiceAreOnAndWhatIsKept(): void
     {
         $this->consoleAllows('555', '666');
@@ -193,6 +215,7 @@ final class MeetCommandTest extends CommandTestCase
 
         $this->assertStringEndsWith(' To-dos by voice are on: say "claude, add a to-do: ..." and press the button under the draft. No audio is kept, and the transcript is deleted when the call ends.', $this->updates[0]);
         $this->assertStringEndsWith(' To-dos can be asked for by voice in it.', $this->invitations[0]['content']);
+        $this->assertNotNull((new ReflectionProperty(VoiceSession::class, 'todos'))->getValue(VoiceSession::forGuild(self::GUILD_ID)), 'The call takes to-dos.');
         // The option is not somebody who was invited.
         $this->assertSame(['666'], $this->invitations[0]['mentions']['users']);
     }
@@ -1081,7 +1104,7 @@ final class MeetCommandTest extends CommandTestCase
      * @param Part|null             $source  The channel or thread she uses it in, when not {@see textChannel()}.
      * @param string|null           $guildId The server she uses it in, or null for a direct message.
      */
-    private function meet(array $people, array $names = [], ?Part $source = null, ?string $guildId = self::GUILD_ID, array $roles = [], string $userId = '555', bool $todos = false): void
+    private function meet(array $people, array $names = [], ?Part $source = null, ?string $guildId = self::GUILD_ID, array $roles = [], string $userId = '555', ?bool $todos = null): void
     {
         $alice = (object) ['id' => $userId, 'username' => 'alice', 'global_name' => 'Alice'];
         $names += self::USERS;
@@ -1112,7 +1135,7 @@ final class MeetCommandTest extends CommandTestCase
                                 $people,
                                 array_keys($people),
                             ),
-                            ...($todos ? [(object) ['name' => 'todos', 'type' => Option::BOOLEAN, 'value' => true]] : []),
+                            ...($todos === null ? [] : [(object) ['name' => 'todos', 'type' => Option::BOOLEAN, 'value' => $todos]]),
                         ],
                         'resolved' => (object) ['users' => (object) $users],
                     ],
