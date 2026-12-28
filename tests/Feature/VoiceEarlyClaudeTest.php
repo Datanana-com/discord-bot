@@ -568,12 +568,23 @@ final class VoiceEarlyClaudeTest extends VoiceTestCase
      *
      * @return array{VoiceSession, VoiceClient}
      */
-    private function callWithServer(): array
+    private function callWithServer(bool $todos = false): array
     {
-        $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord);
+        $session = VoiceSession::start($vc = $this->voiceClient($channel = $this->voiceChannel()), $channel, $this->discord, todos: $todos);
         $this->waitUntil(fn () => $this->logged('Whisper server ready') !== [], 'the whisper server to be ready');
 
         return [$session, $vc];
+    }
+
+    public function testDoesNotAskClaudeEarlyAboutASentenceThatAsksForAToDo(): void
+    {
+        [, $vc] = $this->callWithServer(todos: true);
+
+        $this->says($vc, '555', 'Hey Claude, add a to-do: fix the pause button.');
+        $this->waitUntil(fn () => $this->sent !== [], 'the sentence to be taken as a to-do');
+
+        $this->assertSame([], $this->logged('Asked Claude'));
+        $this->assertSame([], $this->claudeCalls());
     }
 
     /**

@@ -27,7 +27,7 @@ They are registered when `BOT_SLASH_COMMANDS` is set.
 |---|---|
 | `/record` | Joins your voice channel, records it, and lets everyone in it talk to Claude. |
 | `/stop` | Finishes the recordings and leaves the channel. The summary follows. Only whoever is in the call, or has the Manage Server permission, can use it. |
-| `/meet person:@Spartan` | Makes a private voice channel for you and up to four people, and records it like `/record`. |
+| `/meet person:@Spartan` | Makes a private voice channel for you and up to four people, and records it like `/record`. With `todos:True`, [to-dos can be asked for by voice](docs/meetings.md#to-dos-by-voice) and no audio is kept. |
 | `/recall question:<text>` | Asks Claude about the server's saved calls you were in. Only you see the answer. |
 | `/settings` | Shows or changes the server's wake word, language, voice, Claude model and the role that can use `/record` and `/meet`. Needs **Manage Server**. |
 | `/stats` | Shows how the server has used the bot. |

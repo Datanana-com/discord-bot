@@ -8,6 +8,7 @@ use App\Application;
 use App\Commands\Global\MeetCommand;
 use App\Commands\Global\RecordCommand;
 use App\Commands\Global\StopCommand;
+use App\Console\Link;
 use App\Settings\GuildSettings;
 use App\Support\Shell;
 use App\Voice\MeetCooldown;
@@ -36,11 +37,13 @@ use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use React\EventLoop\LoopInterface;
 use React\EventLoop\StreamSelectLoop;
+use React\Http\Message\Response;
 use React\Promise\Deferred;
 use React\Promise\PromiseInterface;
 use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
+use Tests\Fixtures\FakeConsole;
 use Tests\Fixtures\ManualTimers;
 use Throwable;
 
@@ -167,6 +170,50 @@ final class MeetCommandTest extends CommandTestCase
     protected function loop(): LoopInterface
     {
         return $this->timers ??= new ManualTimers();
+    }
+
+    public function testRefusesToDosByVoiceWhileSomeoneInvitedMayNotFileThem(): void
+    {
+        $this->consoleAllows('555', '666');
+
+        $this->meet(['666', '777'], todos: true);
+        Link::reset();
+
+        $this->assertSame([], $this->channels->made);
+        $this->assertStringStartsWith('To-dos by voice need everyone invited', $this->responses[0]['content']);
+    }
+
+    public function testSaysThatToDosByVoiceAreOnAndWhatIsKept(): void
+    {
+        $this->consoleAllows('555', '666');
+        $this->joinsWith(resolve($this->voiceClient($this->channels->channel)));
+
+        $this->meet(['666'], todos: true);
+        Link::reset();
+
+        $this->assertStringEndsWith(' To-dos by voice are on: say "claude, add a to-do: ..." and press the button under the draft. No audio is kept, and the transcript is deleted when the call ends.', $this->updates[0]);
+        $this->assertStringEndsWith(' To-dos can be asked for by voice in it.', $this->invitations[0]['content']);
+        // The option is not somebody who was invited.
+        $this->assertSame(['666'], $this->invitations[0]['mentions']['users']);
+    }
+
+    /**
+     * A console that lets these people file to-dos, with its list already there.
+     */
+    private function consoleAllows(string ...$userIds): void
+    {
+        $console = new FakeConsole();
+        $console->response = fn () => new Response(200, ['content-type' => 'application/json'], json_encode([
+            'version' => 1,
+            'config' => ['dm_relay' => false],
+            'allowlist' => array_map(fn (string $id) => ['discord_id' => $id, 'role' => 'collaborator', 'scopes' => ['todo']], $userIds),
+        ], JSON_THROW_ON_ERROR));
+        $keyFile = "{$this->recordings}/console.key";
+        file_put_contents($keyFile, "meet-todo-key\n");
+        $this->setEnv(['BOT_CONSOLE_URL' => $console->url, 'BOT_CONSOLE_KEY_FILE' => $keyFile, 'BOT_CONSOLE_STATE_FILE' => "{$this->recordings}/state/console.json"]);
+        Link::reset();
+        await(Link::for($this->client)->settings->refresh());
+        $console->close();
     }
 
     public function testMakesAPrivateVoiceChannelForThePeopleInvited(): void
@@ -1034,7 +1081,7 @@ final class MeetCommandTest extends CommandTestCase
      * @param Part|null             $source  The channel or thread she uses it in, when not {@see textChannel()}.
      * @param string|null           $guildId The server she uses it in, or null for a direct message.
      */
-    private function meet(array $people, array $names = [], ?Part $source = null, ?string $guildId = self::GUILD_ID, array $roles = [], string $userId = '555'): void
+    private function meet(array $people, array $names = [], ?Part $source = null, ?string $guildId = self::GUILD_ID, array $roles = [], string $userId = '555', bool $todos = false): void
     {
         $alice = (object) ['id' => $userId, 'username' => 'alice', 'global_name' => 'Alice'];
         $names += self::USERS;
@@ -1059,11 +1106,14 @@ final class MeetCommandTest extends CommandTestCase
                         'id' => '900',
                         'name' => 'meet',
                         'type' => Command::CHAT_INPUT,
-                        'options' => array_map(
-                            fn (string $id, int $index) => (object) ['name' => 'person' . ($index === 0 ? '' : $index + 1), 'type' => Option::USER, 'value' => $id],
-                            $people,
-                            array_keys($people),
-                        ),
+                        'options' => [
+                            ...array_map(
+                                fn (string $id, int $index) => (object) ['name' => 'person' . ($index === 0 ? '' : $index + 1), 'type' => Option::USER, 'value' => $id],
+                                $people,
+                                array_keys($people),
+                            ),
+                            ...($todos ? [(object) ['name' => 'todos', 'type' => Option::BOOLEAN, 'value' => true]] : []),
+                        ],
                         'resolved' => (object) ['users' => (object) $users],
                     ],
                     ...($guildId === null
