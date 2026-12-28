@@ -25,7 +25,8 @@ use function React\Promise\resolve;
  *
  * The bot never talks to the Assistant itself: it gives the console the person's own words (text, or what a
  * voice message says, transcribed here), the console sends them on, and the bot polls it for what is to be posted.
- * Whatever happens, the person is told in a fixed text: never silence, and never "sent" for what was not.
+ * A message the console takes gets no text of its own: the bot shows it is typing until the answer is there. Whatever
+ * keeps a message from being sent or answered is told in a fixed text: never silence, and never "sent" for what was not.
  *
  * Only the author's own words are sent: the text of the message, or its voice note, and the pictures attached to it.
  * Embeds and forwards are never looked at. A picture is not downloaded here: the console is told where Discord
@@ -61,8 +62,6 @@ final class Relay
     /** What the person is told when the console is older than the pictures. */
     private const string NO_PICTURES = 'The console does not take pictures yet.';
 
-    private const string ACK = '→ Assistant. The console has it. I will post the answer here.';
-
     private const string NOT_SENT = 'Nothing was sent to the Assistant.';
 
     private const string NOT_HEARD = "I couldn't hear anything in that voice message. " . self::NOT_SENT;
@@ -96,8 +95,11 @@ final class Relay
     /** Seconds between typing indicators: Discord shows each one for about 10 seconds. */
     private const float TYPING_INTERVAL = 8.0;
 
-    /** Seconds after which the bot stops showing typing for a relay that got no answer, silently. */
-    private const float TYPING_CAP = 600.0;
+    /**
+     * Seconds after which the bot stops showing typing for a relay that got no answer, silently. It is longer than the
+     * hour the console waits before it gives its notice, so that typing is shown until the person is told.
+     */
+    private const float TYPING_CAP = 3900.0;
 
     /**
      * @var array<string, array{author: string, every: TimerInterface, cap: TimerInterface}> The relays the bot shows
@@ -319,15 +321,20 @@ final class Relay
         $code = $answer['body']['code'] ?? null;
 
         if ($answer['status'] === 200) {
-            // The console had it already: the person was told then.
-            return ($answer['body']['duplicate'] ?? false) === true
-                ? resolve(null)
-                : $this->reply($message, $quote . self::ACK)->then(function () use ($message) {
-                    // The answer takes minutes: the DM shows the bot is typing until it is posted.
-                    $this->startTyping($message);
+            // The console had it already: it was dealt with then.
+            if (($answer['body']['duplicate'] ?? false) === true) {
+                return resolve(null);
+            }
 
-                    return null;
-                });
+            // Only what the person can't see for themselves is said: what was heard, and what was left out.
+            $said = rtrim($quote);
+
+            return ($said === '' ? resolve(true) : $this->reply($message, $said))->then(function () use ($message) {
+                // The answer takes minutes: the DM shows the bot is typing until it is posted.
+                $this->startTyping($message);
+
+                return null;
+            });
         }
 
         // The console decides who may relay, and whether the relay is on: for anyone else this is an ordinary chat.

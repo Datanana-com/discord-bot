@@ -29,8 +29,6 @@ final class RelayTest extends VoiceTestCase
 
     private const string SAID = 'what is open on poke 225?';
 
-    private const string ACK = '→ Assistant. The console has it. I will post the answer here.';
-
     private const string NOT_SENT = 'Nothing was sent to the Assistant.';
 
     private FakeConsole $console;
@@ -168,9 +166,10 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame([self::ACK], $this->sent, 'A fixed text that says where it went, and not that the Assistant has it.');
+        $this->assertSame([], $this->sent, 'No text of its own for a message the console took: typing is the sign.');
+        $this->assertSame(['typing 555'], $this->events);
         $this->assertSame([[
             'discord_message_id' => '1100000000000000001',
             'author_id' => '555',
@@ -186,8 +185,7 @@ final class RelayTest extends VoiceTestCase
         $this->assertSame('application/json', $request['headers']['content-type']);
         $this->assertSame(hash_hmac('sha256', "POST\n/hmac/relays\n{$ts}\n" . hash('sha256', $request['body']), self::KEY), $request['headers']['x-sig']);
 
-        // It is a reply to the message, and Claude was not asked.
-        $this->assertSame('1100000000000000001', $this->sentReferences[0]['message_id']);
+        // Claude was not asked.
         $this->assertSame([], $this->logged('Relayed pictures'), 'A message with no pictures says nothing about pictures.');
         $this->assertFileDoesNotExist($this->claudeLog);
         $this->assertSame([], $this->calls('/hmac/dm-events'), 'A relayed DM is not a chat the console is told about.');
@@ -198,7 +196,7 @@ final class RelayTest extends VoiceTestCase
     {
         $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
         foreach ($this->console->requests as $request) {
             $this->assertStringNotContainsString(self::KEY, $request['body'] . json_encode($request['headers']));
@@ -298,9 +296,9 @@ final class RelayTest extends VoiceTestCase
 
         $this->console->response = $this->route(...);
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame([self::ACK], $this->sent, 'Still relayed: a console that fails once is not a person who may not.');
+        $this->assertSame([], $this->sent, 'Still relayed: a console that fails once is not a person who may not.');
         $this->assertCount(1, $this->loggedProblems());
         $this->assertStringContainsString('HTTP status 500', $this->loggedProblems()[0]);
     }
@@ -366,13 +364,13 @@ final class RelayTest extends VoiceTestCase
 
         $this->write(self::SAID, id: '1100000000000000099');
         $this->write(self::SAID, id: '1100000000000000099');
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         // Time for a second call, if the bot made one.
         $this->waitUntil(fn () => true, 'nothing');
         delay(0.3);
 
         $this->assertCount(1, $this->relayed());
-        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame([], $this->sent);
     }
 
     public function testTheConsoleKnowingTheMessageAlreadyMeansItWasAcknowledgedThen(): void
@@ -395,7 +393,8 @@ final class RelayTest extends VoiceTestCase
         $this->write(self::SAID);
         $this->waitUntil(fn () => $this->sent !== [], 'the notice');
 
-        $this->assertSame(['The console is not reachable. ' . self::NOT_SENT], $this->sent);
+        $this->assertSame(['The console is not reachable. ' . self::NOT_SENT], $this->sent, 'A hand-over that failed is always told.');
+        $this->assertSame(0, $this->typingShown());
         $this->assertSame([], $this->relayed());
         $this->assertCount(1, $this->loggedProblems(), 'Logged once, though it was tried twice.');
     }
@@ -413,9 +412,9 @@ final class RelayTest extends VoiceTestCase
         };
 
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement', 15.0);
+        $this->waitUntilTaken(15.0);
 
-        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame([], $this->sent);
         $this->assertCount(2, $this->relayed(), 'The same message, asked twice: the console takes it once.');
         $this->assertSame($this->relayed()[0], $this->relayed()[1]);
     }
@@ -467,9 +466,9 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->writeVoice();
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame(["> 🎤 " . self::SAID . "\n" . self::ACK], $this->sent);
+        $this->assertSame(["> 🎤 " . self::SAID], $this->sent);
         $relayed = $this->relayed();
         $this->assertSame([['discord_message_id' => '1100000000000000001', 'author_id' => '555', 'text' => self::SAID, 'voice' => true]], $relayed, 'Only the words: no audio, no link to it.');
         $this->assertFileDoesNotExist($this->claudeLog);
@@ -551,12 +550,12 @@ final class RelayTest extends VoiceTestCase
         $this->pending = [$this->answered(['reply' => 'Tell @everyone and <@123456789012345678> and <@&1234>.'])];
 
         $this->write('hi @everyone <@777>');
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         $this->assertSame('hi @everyone <@777>', $this->relayed()[0]['text']);
 
         // Every message of the bot asserts that it allows no mentions: see ChatsInDirectMessages::dm().
         await($this->connect()->relay->deliver());
-        $this->assertSame(['Tell @everyone and <@123456789012345678> and <@&1234>.'], array_slice($this->sent, 1));
+        $this->assertSame(['Tell @everyone and <@123456789012345678> and <@&1234>.'], $this->sent);
     }
 
     public function testPostsTheAnswerAsAReplyAndAcknowledgesIt(): void
@@ -853,7 +852,7 @@ final class RelayTest extends VoiceTestCase
         $link = $this->connect();
         $this->pending = [$this->answered(['reply' => 'A very private answer'])];
         $this->write('A very private question');
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         await($link->relay->deliver());
 
         $everything = json_encode(array_map(fn ($record) => $record->message . json_encode($record->context), $this->logs->getRecords()));
@@ -892,9 +891,10 @@ final class RelayTest extends VoiceTestCase
         $this->assertSame([], $this->relayed());
     }
 
-    public function testLogsWhenAnAcknowledgementCannotBeSent(): void
+    public function testLogsWhenTheNoticeOfAFailedHandOverCannotBeSent(): void
     {
         $this->connect();
+        $this->relayAnswer = [429, ['error' => 'cap', 'code' => 'too_many_open']];
         $this->sendError = new \RuntimeException('Missing Access');
 
         $this->write(self::SAID);
@@ -937,9 +937,9 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write(self::SAID, attachments: [self::picture('a.png'), self::picture('b.jpg', 'image/jpeg', 50)]);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame([], $this->sent);
         $this->assertSame([[
             'discord_message_id' => '1100000000000000001',
             'author_id' => '555',
@@ -962,9 +962,9 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write('', attachments: [self::picture()]);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame([], $this->sent);
         $this->assertSame('', $this->relayed()[0]['text']);
         $this->assertCount(1, $this->relayed()[0]['images']);
     }
@@ -974,10 +974,10 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write(self::SAID, attachments: [self::picture('notes.pdf', 'application/pdf')]);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
         $this->assertArrayNotHasKey('images', $this->relayed()[0], 'What the console took before is what it gets.');
-        $this->assertSame(["Image 1 was not sent: it is not a PNG, JPEG, WebP or GIF.\n" . self::ACK], $this->sent);
+        $this->assertSame(["Image 1 was not sent: it is not a PNG, JPEG, WebP or GIF."], $this->sent);
     }
 
     /**
@@ -1017,9 +1017,9 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write(self::SAID, attachments: [$picture]);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame(["Image 1 was not sent: {$reason}\n" . self::ACK], $this->sent);
+        $this->assertSame(["Image 1 was not sent: {$reason}"], $this->sent);
         $this->assertSame(self::SAID, $this->relayed()[0]['text']);
         $this->assertArrayNotHasKey('images', $this->relayed()[0]);
     }
@@ -1029,9 +1029,9 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write('look', attachments: [self::picture('a.png'), self::picture('b.svg', 'image/svg+xml'), self::picture('c.png'), self::picture('d.png', size: 11 * 1024 * 1024)]);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame(["Image 2 was not sent: it is not a PNG, JPEG, WebP or GIF.\nImage 4 was not sent: it is bigger than 10 MB.\n" . self::ACK], $this->sent);
+        $this->assertSame(["Image 2 was not sent: it is not a PNG, JPEG, WebP or GIF.\nImage 4 was not sent: it is bigger than 10 MB."], $this->sent);
         $this->assertSame(['a.png', 'c.png'], array_map(fn (array $image) => basename(parse_url($image['url'], PHP_URL_PATH)), $this->relayed()[0]['images']));
         $this->assertSame([1, 3], array_column($this->relayed()[0]['images'], 'index'), 'Numbered by place in the message, so the notes of the console name the same picture.');
     }
@@ -1041,10 +1041,10 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write('', attachments: array_map(fn (int $i) => self::picture("p{$i}.png"), range(1, 10)));
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
         $this->assertCount(8, $this->relayed()[0]['images']);
-        $this->assertSame(["Image 9 was not sent: only 8 pictures go in one message.\nImage 10 was not sent: only 8 pictures go in one message.\n" . self::ACK], $this->sent);
+        $this->assertSame(["Image 9 was not sent: only 8 pictures go in one message.\nImage 10 was not sent: only 8 pictures go in one message."], $this->sent);
     }
 
     public function testSendsExactlyTheLimitsAndAcceptsEveryAllowedType(): void
@@ -1052,9 +1052,9 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->write('', attachments: [self::picture('a', 'image/png', 10 * 1024 * 1024), self::picture('b', 'image/jpeg', 1), self::picture('c', 'image/webp'), self::picture('d', 'image/gif'), self::picture('e', 'IMAGE/PNG')]);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame([self::ACK], $this->sent);
+        $this->assertSame([], $this->sent);
         $this->assertSame(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/png'], array_column($this->relayed()[0]['images'], 'content_type'));
     }
 
@@ -1063,7 +1063,7 @@ final class RelayTest extends VoiceTestCase
         $this->connect();
 
         $this->writeVoice();
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
         $this->assertArrayNotHasKey('images', $this->relayed()[0], 'The audio of a voice message is not a picture.');
     }
@@ -1098,7 +1098,7 @@ final class RelayTest extends VoiceTestCase
         $this->write(self::SAID, attachments: [self::picture()]);
         $this->waitUntil(fn () => $this->sent !== [], 'the notice');
 
-        $this->assertSame(["The console does not take pictures yet. So only the text was sent.\n" . self::ACK], $this->sent);
+        $this->assertSame(["The console does not take pictures yet. So only the text was sent."], $this->sent);
         $this->assertCount(2, $answers);
         $this->assertArrayNotHasKey('images', $answers[1]);
         $this->assertSame(self::SAID, $answers[1]['text']);
@@ -1178,6 +1178,14 @@ Seen."], $this->sent);
     }
 
     /**
+     * Waits until the console took the message: nothing is said then, typing is shown.
+     */
+    private function waitUntilTaken(float $seconds = 5.0): void
+    {
+        $this->waitUntil(fn () => $this->typingShown() > 0, 'the typing indicator', $seconds);
+    }
+
+    /**
      * @return int How many typing indicators the bot showed in the DM so far.
      */
     private function typingShown(): int
@@ -1190,11 +1198,11 @@ Seen."], $this->sent);
         $this->connect();
 
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->assertSame(['sent 555', 'typing 555'], $this->events, 'Typing starts when the console has the message.');
+        $this->assertSame(['typing 555'], $this->events, 'Typing starts when the console has the message, and nothing is said.');
         $this->assertContains(8.0, $this->timers->pending(), 'Discord shows an indicator for about 10 seconds: it is sent again.');
-        $this->assertContains(600.0, $this->timers->pending(), 'And it ends by itself.');
+        $this->assertContains(3900.0, $this->timers->pending(), 'And it ends by itself.');
 
         $this->timers->elapse(8.0);
         $this->timers->elapse(8.0);
@@ -1232,14 +1240,14 @@ Seen."], $this->sent);
     {
         $link = $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         $this->pending = [$this->answered()];
 
         await($link->relay->deliver());
 
         $this->assertSame(1, $this->typingShown());
         $this->assertNotContains(8.0, $this->timers->pending());
-        $this->assertNotContains(600.0, $this->timers->pending());
+        $this->assertNotContains(3900.0, $this->timers->pending());
         $this->assertSame([['user' => '555', 'reason' => 'answered']], $this->logged('Stopped showing typing for a relay'));
         $this->assertSame(0, $this->timers->elapse(8.0), 'Nothing is left to show typing.');
     }
@@ -1248,12 +1256,12 @@ Seen."], $this->sent);
     {
         $link = $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         $this->pending = [$this->answered(['state' => 'timeout', 'reply' => null, 'notice' => 'No reply yet. Check T3.'])];
 
         await($link->relay->deliver());
 
-        $this->assertSame(['No reply yet. Check T3.'], array_slice($this->sent, 1), 'The fixed notice is the end of the wait too.');
+        $this->assertSame(['No reply yet. Check T3.'], $this->sent, 'The fixed notice is the end of the wait too.');
         $this->assertSame([['user' => '555', 'reason' => 'answered']], $this->logged('Stopped showing typing for a relay'));
         $this->assertNotContains(8.0, $this->timers->pending());
     }
@@ -1262,7 +1270,7 @@ Seen."], $this->sent);
     {
         $link = $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         // The answer of another message, which is posted in its own place.
         $this->pending = [$this->answered(['id' => 8, 'discord_message_id' => '1100000000000000009'])];
 
@@ -1272,17 +1280,19 @@ Seen."], $this->sent);
         $this->assertSame([], $this->logged('Stopped showing typing for a relay'));
     }
 
-    public function testStopsShowingTypingByItselfAfterTenMinutes(): void
+    public function testKeepsShowingTypingPastTheConsolesHourThenStopsByItself(): void
     {
         $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
 
-        $this->timers->elapse(600.0);
+        $this->timers->elapse(3600.0);
+        $this->assertContains(8.0, $this->timers->pending(), 'The console has not given up yet.');
+        $this->timers->elapse(3900.0);
 
         $this->assertNotContains(8.0, $this->timers->pending());
         $this->assertSame([['user' => '555', 'reason' => 'cap']], $this->logged('Stopped showing typing for a relay'));
-        $this->assertSame(['sent 555', 'typing 555'], $this->events, 'Silently: nothing is said in the DM.');
+        $this->assertSame(['typing 555'], $this->events, 'Silently: nothing is said in the DM.');
         $this->assertSame(0, $this->timers->elapse(8.0));
     }
 
@@ -1290,7 +1300,7 @@ Seen."], $this->sent);
     {
         $link = $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         $this->pending = [$this->answered()];
         $this->settings = self::settings(scopes: ['todo']);
         $this->settings['version'] = 4;
@@ -1307,13 +1317,13 @@ Seen."], $this->sent);
         $this->settings = self::settings(scopes: ['relay', 'todo', 'dm_out']);
         $link = $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         $this->sending = resolve((object) ['id' => '1200000000000000001']);
         $this->outbound = [['id' => 4, 'to_id' => '555', 'text' => 'Done.', 'text_hash' => hash('sha256', 'Done.')]];
 
         await($link->outbound->deliver());
 
-        $this->assertSame(['Done.'], array_slice($this->sent, 1));
+        $this->assertSame(['Done.'], $this->sent);
         $this->assertSame([['user' => '555', 'reason' => 'outbound']], $this->logged('Stopped showing typing for a relay'));
         $this->assertNotContains(8.0, $this->timers->pending());
     }
@@ -1324,7 +1334,7 @@ Seen."], $this->sent);
         $this->settings['allowlist'][] = ['discord_id' => '777', 'label' => 'S', 'role' => 'collaborator', 'scopes' => ['dm_out'], 'added_at' => 'x', 'added_by' => 'x'];
         $link = $this->connect();
         $this->write(self::SAID);
-        $this->waitUntil(fn () => $this->sent !== [], 'the acknowledgement');
+        $this->waitUntilTaken();
         $this->sending = resolve((object) ['id' => '1200000000000000001']);
         $this->outbound = [['id' => 4, 'to_id' => '777', 'text' => 'Hi.', 'text_hash' => hash('sha256', 'Hi.')]];
 
