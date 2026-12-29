@@ -222,6 +222,7 @@ Set these in `.env`. The notes and measurements behind each one are in [docs/con
 | `RECORDINGS_PATH` | `recordings` | Where recordings, transcripts and summaries are saved. |
 | `RECORDINGS_RETENTION_DAYS` | | Calls older than this many days are deleted. Leave it empty to keep everything. |
 | `ALLOWED_GUILDS` | | The servers (IDs, separated by commas or spaces) the bot works in; it leaves the others. Empty: every server. |
+| `READ_ONLY_GUILDS` | | Servers the bot only stays in: no commands, no voice, no answers. With one set, it works in the servers of `ALLOWED_GUILDS` only, and in direct messages answers Sky and the console's allowlist only. |
 | `VOICE_WAKE_WORD` | `claude, claud` | Claude only answers what mentions it. List the spellings whisper writes for your voice, separated by commas: `claude, cloud, claud`. With `cloud` in the list, the bot also answers when people talk about the cloud, which is why the default has `claud` and not `cloud`. Leave it empty to answer everything. |
 | `VOICE_STOP_PHRASE` | `stop <wake word>` | Stops what the bot is saying, whoever says it. A sentence with it is never answered. |
 | `VOICE_LEAVE_PHRASE` | `disconnect <wake word>` | What ends the call when anyone in it says it. |

@@ -20,6 +20,7 @@ use App\Voice\VoiceSession;
 use App\Support\Shell;
 use Illuminate\Support\Str;
 use App\Support\GuardedLoop;
+use App\Console\DmAccess;
 use App\Support\GuildAllowlist;
 use Discord\Parts\Guild\Guild;
 use Psr\Log\LoggerInterface;
@@ -140,7 +141,8 @@ final class Application
     /**
      * Leaves the servers that ALLOWED_GUILDS leaves out, now and whenever the bot is added to one. Nothing is left
      * without a list, and nothing at all when the list names none of the servers the bot is in: that is a mistake in
-     * the list, not a wish to be in no server.
+     * the list, not a wish to be in no server. A read-only server is never left, and with a mistyped
+     * READ_ONLY_GUILDS none is: the mistyped one may be among them.
      */
     private function leaveUnlistedGuilds(Discord $discord): void
     {
@@ -153,7 +155,18 @@ final class Application
         $allowed = GuildAllowlist::fromEnv();
 
         if ($allowed->mistakes() > 0) {
-            $discord->getLogger()->warning('ALLOWED_GUILDS holds entries that are not server IDs: working in every server', ['entries' => $allowed->mistakes()]);
+            $where = $allowed->isLocked() ? 'no' : 'every';
+            $discord->getLogger()->warning("ALLOWED_GUILDS holds entries that are not server IDs: working in {$where} server", ['entries' => $allowed->mistakes()]);
+        }
+
+        if ($allowed->isLocked()) {
+            $discord->getLogger()->info('Server lock on', ['working' => $allowed->workingCount(), 'readOnly' => $allowed->readOnlyCount()]);
+        }
+
+        if ($allowed->readOnlyMistakes() > 0) {
+            $discord->getLogger()->warning('READ_ONLY_GUILDS holds entries that are not server IDs: leaving no server', ['entries' => $allowed->readOnlyMistakes()]);
+
+            return;
         }
 
         if (! $allowed->isSet()) {
@@ -166,7 +179,8 @@ final class Application
             $guilds[] = $guild;
         }
 
-        $listed = array_filter($guilds, fn (Guild $guild) => $allowed->allows((string) $guild->id));
+        $stays = fn (Guild $guild) => $allowed->allows((string) $guild->id) || $allowed->isReadOnly((string) $guild->id);
+        $listed = array_filter($guilds, $stays);
         $discord->getLogger()->info('Only working in the servers listed in ALLOWED_GUILDS', ['listed' => $allowed->count(), 'in' => count($guilds), 'inListed' => count($listed)]);
 
         if ($listed === []) {
@@ -187,8 +201,8 @@ final class Application
 
         // Added to one later. Discord sends the event again for a server the bot is in when it reconnects, and that
         // one was decided on above.
-        $discord->on(Event::GUILD_CREATE, function (Guild $guild) use ($allowed, $known) {
-            if (! isset($known[(string) $guild->id]) && ! $allowed->allows((string) $guild->id)) {
+        $discord->on(Event::GUILD_CREATE, function (Guild $guild) use ($stays, $known) {
+            if (! isset($known[(string) $guild->id]) && ! $stays($guild)) {
                 $this->leaveGuild($guild);
             }
         });
@@ -473,6 +487,13 @@ final class Application
             $commands[$commandName] = $command;
 
             $this->discord->listenCommand($commandName, function (Interaction $interaction) use ($commandName, $commandClass) {
+                // In a direct message only those the bot answers there get anything at all.
+                if ($interaction->guild_id === null && ! DmAccess::allows($this->discord, (string) $interaction->user?->id)) {
+                    $this->log->info('Ignored a command from someone not on the allowlist', ['user' => $interaction->user?->id]);
+
+                    return;
+                }
+
                 if (! GuildAllowlist::fromEnv()->allows($interaction->guild_id === null ? null : (string) $interaction->guild_id)) {
                     $this->log->info("/{$commandName} refused: the server is not in ALLOWED_GUILDS", ['guild' => $interaction->guild_id]);
                     $interaction->respondWithMessage(MessageBuilder::new()->setContent('The bot does not work in this server.'), ephemeral: true)

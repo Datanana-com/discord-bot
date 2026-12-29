@@ -23,6 +23,9 @@ final class LoggerTest extends TestCase
 
         $logger = new Logger();
         $logger->info('Hello from the test', ['guild' => '100']);
+        // The library logs these with who is in which voice channel, by name, and with a voice server's token.
+        $logger->debug('voice state update received', ['guild' => '900', 'data' => ['member' => 'Mallory']]);
+        $logger->debug('voice server update received', ['guild' => '900', 'data' => ['token' => 'secret']]);
 
         $this->assertSame('DiscordPHP', $logger->getName());
         $this->assertSame(
@@ -35,9 +38,10 @@ final class LoggerTest extends TestCase
             fn (string $line) => json_decode($line, true, flags: JSON_THROW_ON_ERROR),
             file('logs/' . date('Y-m-d') . '.log', FILE_IGNORE_NEW_LINES),
         );
-        $this->assertSame(['Logger initialized', 'Hello from the test'], array_column($lines, 'message'));
-        $this->assertSame(['DEBUG', 'INFO'], array_column($lines, 'level_name'));
+        $this->assertSame(['Logger initialized', 'Hello from the test', 'voice state update received', 'voice server update received'], array_column($lines, 'message'));
+        $this->assertSame(['DEBUG', 'INFO', 'DEBUG', 'DEBUG'], array_column($lines, 'level_name'));
         $this->assertSame(['guild' => '100'], $lines[1]['context']);
+        $this->assertSame([['guild' => '900'], ['guild' => '900']], [$lines[2]['context'], $lines[3]['context']]);
 
         exec('rm -rf ' . escapeshellarg($directory));
     }

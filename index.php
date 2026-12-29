@@ -7,6 +7,7 @@ require_once 'bootstrap.php';
 use App\Application;
 use App\Logs\Failures;
 use App\Logs\Logger;
+use App\Support\GuildAllowlist;
 use Discord\WebSockets\Intents;
 
 /**
@@ -20,7 +21,8 @@ Failures::register($logger);
 $app = new Application([
     'token' => env('DISCORD_TOKEN'),
     'intents' => Intents::getDefaultIntents() | Intents::GUILD_MEMBERS,
-    'loadAllMembers' => true,
+    // Every server's members, or with a read-only server only those of the servers the bot works in.
+    'loadAllMembers' => GuildAllowlist::fromEnv()->membersToLoad(),
     'logger' => $logger,
 ]);
 

@@ -14,7 +14,7 @@ use function React\Promise\resolve;
  *
  * It is only a faster answer: the console checks the allowlist, the scope, `dm_relay`, `paused` and the caps
  * itself on every write, and wins. A poll that fails keeps the last copy that worked. Before the first copy
- * arrives nobody is known, so every DM is a chat like it was before the console existed.
+ * arrives nobody is known, so only Sky is answered in a DM (see DmAccess).
  */
 final class Settings
 {
@@ -32,6 +32,14 @@ final class Settings
      */
     public function __construct(private readonly Client $client, private readonly Closure $log)
     {
+    }
+
+    /**
+     * Whether the person is on the allowlist at all, whatever their role and scopes. Nobody is until the first copy arrives.
+     */
+    public function allows(string $userId): bool
+    {
+        return isset($this->allowlist[$userId]);
     }
 
     /**

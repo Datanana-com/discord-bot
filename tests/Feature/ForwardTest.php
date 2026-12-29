@@ -171,19 +171,21 @@ final class ForwardTest extends VoiceTestCase
     {
         $this->connect();
 
-        foreach (['888', '555', '999', '12345'] as $userId) {
+        foreach (['888', '555', '999'] as $userId) {
             $this->contacted($userId);
             Link::reset();
             $this->connect();
             $this->sayAndWaitForTheChat(self::SAID, $userId);
         }
 
-        // 888 has no scope forward; 555 is Sky (the relay's, not this); 999 holds the role sky under another ID; 12345 is unknown.
+        // 888 has no scope forward; 555 is Sky (the relay's, not this); 999 holds the role sky under another ID.
         $this->assertSame([], $this->forwarded);
     }
 
     public function testNothingIsForwardedBeforeTheConsolesSettingsHaveArrived(): void
     {
+        // Only Sky is answered that early.
+        $this->setEnv(['SKY_DISCORD_ID' => self::SPARTAN]);
         Link::for($this->discord);
         $this->contacted(self::SPARTAN);
 
