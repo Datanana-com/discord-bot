@@ -126,7 +126,9 @@ final class VoiceWhisperServerTest extends VoiceTestCase
         $this->assertSame([], $this->logged('Whisper server ready'));
         $this->assertSame([], $this->loggedProblems());
 
-        // A server that is still loading when the call is over is ended with it.
+        // A server that is still loading when the call is over is ended with it. The answer doesn't wait for it, so it
+        // may not have written its process ID yet.
+        $this->waitUntil(fn () => is_file($this->serverLog) && $this->serverPids() !== [], 'the server to have started');
         $pid = $this->serverPids()[0];
         await($session->stop());
         $this->assertFalse($this->isRunning($pid));
