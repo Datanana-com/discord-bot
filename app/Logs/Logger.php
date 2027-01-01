@@ -8,11 +8,19 @@ use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\RotatingFileHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Level;
+use Monolog\LogRecord;
 use Psr\Log\LoggerInterface;
 use Monolog\Logger as Monolog;
 
 final class Logger extends Monolog implements LoggerInterface
 {
+    /**
+     * What the library logs with who is in which voice channel, by name, and with a voice server's token.
+     *
+     * @var list<string>
+     */
+    private const array WITHOUT_DATA = ['voice state update received', 'voice server update received'];
+
     /**
      * @inheritDoc
      */
@@ -31,6 +39,10 @@ final class Logger extends Monolog implements LoggerInterface
                 $file,
             ]
         );
+
+        $this->pushProcessor(fn (LogRecord $record) => in_array($record->message, self::WITHOUT_DATA, true)
+            ? $record->with(context: array_diff_key($record->context, ['data' => null]))
+            : $record);
 
         $this->debug('Logger initialized');
     }

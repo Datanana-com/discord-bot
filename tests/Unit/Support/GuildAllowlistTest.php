@@ -11,7 +11,7 @@ final class GuildAllowlistTest extends TestCase
 {
     protected function tearDown(): void
     {
-        unset($_ENV['ALLOWED_GUILDS']);
+        unset($_ENV['ALLOWED_GUILDS'], $_ENV['READ_ONLY_GUILDS']);
     }
 
     public function testAllowsEveryServerWithoutAList(): void
@@ -51,6 +51,50 @@ final class GuildAllowlistTest extends TestCase
         $this->assertSame(2, $allowed->mistakes());
         $this->assertTrue($allowed->allows('100'));
         $this->assertTrue($allowed->allows('999'));
+    }
+
+    public function testWithReadOnlyServersOnlyTheListedOnesAreWorkedIn(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100, 200, 900';
+        $_ENV['READ_ONLY_GUILDS'] = '900';
+        $allowed = GuildAllowlist::fromEnv();
+
+        $this->assertTrue($allowed->isLocked());
+        // A server in both lists is read-only.
+        $this->assertSame([true, true, false, false], array_map($allowed->allows(...), ['100', '200', '900', '300']));
+        $this->assertTrue($allowed->allows(null));
+        $this->assertSame([true, false], [$allowed->isReadOnly('900'), $allowed->isReadOnly('100')]);
+        // Only their members are loaded: a read-only server can have tens of thousands.
+        $this->assertSame(['100', '200'], $allowed->membersToLoad());
+    }
+
+    public function testWithReadOnlyServersAWrongOrMissingListAllowsNoServer(): void
+    {
+        $_ENV['READ_ONLY_GUILDS'] = '900';
+        $this->assertFalse(GuildAllowlist::fromEnv()->allows('100'), 'No list.');
+
+        $_ENV['ALLOWED_GUILDS'] = '100, 20O';
+        $this->assertFalse(GuildAllowlist::fromEnv()->allows('100'), 'A mistyped list.');
+        $this->assertSame([], GuildAllowlist::fromEnv()->membersToLoad());
+    }
+
+    public function testAMistypedReadOnlyServerStillLocksAndIsToldApart(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        $_ENV['READ_ONLY_GUILDS'] = '9O0';
+        $allowed = GuildAllowlist::fromEnv();
+
+        $this->assertTrue($allowed->isLocked());
+        $this->assertSame(1, $allowed->readOnlyMistakes());
+        $this->assertFalse($allowed->allows('900'));
+    }
+
+    public function testWithoutReadOnlyServersEveryMemberIsLoaded(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+
+        $this->assertFalse(GuildAllowlist::fromEnv()->isLocked());
+        $this->assertTrue(GuildAllowlist::fromEnv()->membersToLoad());
     }
 
     public function testBlankIsNoMistake(): void

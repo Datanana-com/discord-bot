@@ -42,6 +42,12 @@ From then on it is a message like one you typed: the same prompt, memory, order 
 - When a voice message can't be transcribed, the bot says so, and logs why. The logs never include what was said: a voice message is logged as `Transcribed a voice message`, with the `user`, its length in `seconds`, how long it took in `ms` and the `characters` it came to.
 - Voice messages in servers are not read, and the bot doesn't answer with voice messages.
 
+## Who is answered
+
+With a console (`BOT_CONSOLE_URL`) or a read-only server (`READ_ONLY_GUILDS`), the bot answers only Sky (`SKY_DISCORD_ID`) and the people on the console's allowlist, whatever their role and scopes. Everyone else gets nothing: no text, no typing sign, no call to Claude, nothing they sent is downloaded or reported to the console, and their slash commands in a direct message are not answered. The log has their ID only.
+
+The list is the last copy the console handed out, asked for every 30 seconds. A console that is down leaves that copy. Before the first copy, after a restart for instance, or without a key or a console, only Sky is answered. Without a console and without a read-only server, everyone who can reach the bot is answered.
+
 ## Direct messages in the console
 
 With `BOT_CONSOLE_URL` and `BOT_CONSOLE_KEY_FILE` set (see [Configuration](configuration.md)), the bot tells the bot console about each DM, so that private messages show in its history. It never sends what was said or answered: one event per message with the message's and the author's Discord IDs, whether it was a voice message, the length of what was said, how it went (`answered`, `failed`, `not-heard`, `refused` or `ignored`), a fixed reason for the ones that weren't answered (`claude error`, `answer not sent`, `nothing heard`, `voice message too long`, `voice message not transcribed`, `no text in message`), the answer's length and how long it took. A message without text that isn't a voice message is still not answered, but is reported as `ignored`. Messages from bots and in servers aren't reported.

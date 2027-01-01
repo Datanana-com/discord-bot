@@ -262,7 +262,7 @@ final class RelayTest extends VoiceTestCase
         $this->assertFalse(Link::for($this->discord)->settings->isSky('555'));
     }
 
-    public function testAnEmptyAllowlistWithTheRelayOnChangesNothingForAnyone(): void
+    public function testWithAnEmptyAllowlistAndTheRelayOnOnlySkyIsAnsweredAndAsAChat(): void
     {
         // The state the console is live in when the bot first restarts with this code.
         $this->settings = ['version' => 1, 'config' => ['dm_relay' => true], 'allowlist' => []];
@@ -271,9 +271,9 @@ final class RelayTest extends VoiceTestCase
         $this->write(self::SAID);
         $this->write('chat: hello', '666');
         $this->writeVoice();
-        $this->waitUntil(fn () => count($this->sent) === 3, 'the answers');
+        $this->waitUntil(fn () => count($this->sent) === 2, 'the answers');
 
-        $this->assertSame([self::ANSWER, self::ANSWER, "> 🎤 " . self::SAID . "\n" . self::ANSWER], $this->sent);
+        $this->assertSame([self::ANSWER, "> 🎤 " . self::SAID . "\n" . self::ANSWER], $this->sent);
         $this->assertSame([], $this->calls('/hmac/relays'));
     }
 

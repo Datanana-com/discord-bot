@@ -173,6 +173,9 @@ final class DirectProgressTest extends VoiceTestCase
 
     public function testAskedBeforeTheBotHasTheConsolesSettingsNobodyIsTold(): void
     {
+        // Only Sky is answered that early.
+        $this->setEnv(['SKY_DISCORD_ID' => '555']);
+
         $prompt = $this->askAboutBuddy();
 
         $this->assertSame([], $this->progressCalls());

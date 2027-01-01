@@ -73,13 +73,13 @@ final class ApplicationTest extends TestCase
         // No recordings are deleted when the bot is ready, unless a test asks for it.
         // env() also reads the process's own environment, which a shell can set.
         putenv('BOT_REMOVE_OLD_COMMANDS');
-        unset($_ENV['ALLOWED_GUILDS'], $_SERVER['ALLOWED_GUILDS'], $_ENV['BOT_SLASH_COMMANDS'], $_SERVER['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_SERVER['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_SERVER['RECORDINGS_RETENTION_DAYS']);
+        unset($_ENV['ALLOWED_GUILDS'], $_SERVER['ALLOWED_GUILDS'], $_ENV['READ_ONLY_GUILDS'], $_SERVER['READ_ONLY_GUILDS'], $_ENV['BOT_SLASH_COMMANDS'], $_SERVER['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_SERVER['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_SERVER['RECORDINGS_RETENTION_DAYS']);
     }
 
     protected function tearDown(): void
     {
         Loop::set($this->loop);
-        unset($_ENV['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_ENV['RECORDINGS_PATH'], $_ENV['ALLOWED_GUILDS']);
+        unset($_ENV['BOT_SLASH_COMMANDS'], $_ENV['BOT_REMOVE_OLD_COMMANDS'], $_ENV['RECORDINGS_RETENTION_DAYS'], $_ENV['RECORDINGS_PATH'], $_ENV['ALLOWED_GUILDS'], $_ENV['READ_ONLY_GUILDS'], $_ENV['SKY_DISCORD_ID']);
 
         if ($this->originalRecordingsPath !== null) {
             $_ENV['RECORDINGS_PATH'] = $this->originalRecordingsPath;
@@ -311,6 +311,84 @@ final class ApplicationTest extends TestCase
 
         $this->assertCount(2, array_keys($this->logged(), '/unshare used', true));
         $this->assertNotContains('The bot does not work in this server.', array_column($this->replies, 0));
+    }
+
+    public function testStaysInAReadOnlyServerAndLeavesTheOthers(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        $_ENV['READ_ONLY_GUILDS'] = '900';
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100', '200'], $left);
+
+        $app->discord->emit('init', [$app->discord]);
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('900', $left)]);
+        $app->discord->emit(Event::GUILD_CREATE, [$this->guild('300', $left)]);
+
+        $this->assertSame(['200', '300'], $left);
+        $this->assertContains(['Server lock on', ['working' => 1, 'readOnly' => 1]], $this->loggedWithContext());
+    }
+
+    public function testLeavesNoServerWhenAReadOnlyOneIsMistyped(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        $_ENV['READ_ONLY_GUILDS'] = '9O0';
+        $app = $this->app();
+        $left = [];
+        $this->serversIn($app, ['100', '900'], $left);
+
+        $app->discord->emit('init', [$app->discord]);
+
+        $this->assertSame([], $left);
+        $this->assertContains(['READ_ONLY_GUILDS holds entries that are not server IDs: leaving no server', ['entries' => 1]], $this->loggedWithContext());
+    }
+
+    public function testSaysAMistypedListMeansNoServerWhenThereAreReadOnlyOnes(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '10O';
+        $_ENV['READ_ONLY_GUILDS'] = '900';
+        $app = $this->app();
+
+        $app->discord->emit('init', [$app->discord]);
+
+        $this->assertContains(['ALLOWED_GUILDS holds entries that are not server IDs: working in no server', ['entries' => 1]], $this->loggedWithContext());
+    }
+
+    public function testRefusesRecordingAndOtherCommandsInAReadOnlyServer(): void
+    {
+        $_ENV['ALLOWED_GUILDS'] = '100';
+        $_ENV['READ_ONLY_GUILDS'] = '900';
+        [$app, $commands] = $this->appWithCommands();
+        $app->prepareCommandClasses();
+
+        foreach (['record', 'meet', 'todo', 'memory'] as $name) {
+            ($commands->listeners[$name])($this->interaction(guildId: '900'));
+            $this->assertNotContains("/{$name} used", $this->logged());
+        }
+
+        $this->assertSame(array_fill(0, 4, ['The bot does not work in this server.', true]), $this->replies);
+        $this->assertSame([], ($commands->suggesters['settings'])($this->interaction(guildId: '900'), null));
+    }
+
+    public function testIgnoresACommandInADirectMessageFromSomeoneElseThanSkyBeforeTheListIsKnown(): void
+    {
+        $_ENV['READ_ONLY_GUILDS'] = '900';
+        $_ENV['SKY_DISCORD_ID'] = '111';
+        [$app, $commands] = $this->appWithCommands();
+        $app->prepareCommandClasses();
+
+        ($commands->listeners['unshare'])($this->interaction(guildId: null));
+        $suggested = ($commands->suggesters['settings'])($this->interaction(guildId: null), null);
+
+        $this->assertSame([], $this->replies);
+        $this->assertSame([], $suggested);
+        $this->assertNotContains('/unshare used', $this->logged());
+        $this->assertContains(['Ignored a command from someone not on the allowlist', ['user' => '555']], $this->loggedWithContext());
+
+        // Sky is answered all the same.
+        $_ENV['SKY_DISCORD_ID'] = '555';
+        ($commands->listeners['unshare'])($this->interaction(guildId: null));
+        $this->assertContains('/unshare used', $this->logged());
     }
 
     public function testDeletesOldRecordingsWhenTheBotIsReadyThenEveryHour(): void

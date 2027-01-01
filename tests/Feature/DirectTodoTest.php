@@ -213,6 +213,9 @@ ADD TO-DO: [review] Add a new pack type."));
 
     public function testNobodyIsAllowedBeforeTheBotHasTheConsolesSettingsOrWithoutAConsole(): void
     {
+        // Only Sky is answered that early.
+        $this->setEnv(['SKY_DISCORD_ID' => '555']);
+
         $told = $this->askFor("Noted.\nADD TO-DO: Make the open screen show the buddy pack.");
 
         $this->assertSame('Noted.', $told);

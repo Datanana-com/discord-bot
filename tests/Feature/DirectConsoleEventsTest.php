@@ -35,7 +35,8 @@ final class DirectConsoleEventsTest extends VoiceTestCase
         $this->console = new FakeConsole();
         $this->keyFile = "{$this->recordings}/console.key";
         file_put_contents($this->keyFile, self::KEY . "\n");
-        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $this->keyFile]);
+        // The writer is Sky, who is answered also when the console's list cannot be got.
+        $this->setEnv(['BOT_CONSOLE_URL' => $this->console->url, 'BOT_CONSOLE_KEY_FILE' => $this->keyFile, 'SKY_DISCORD_ID' => '555']);
     }
 
     protected function tearDown(): void

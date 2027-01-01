@@ -7,6 +7,7 @@ namespace App\Events;
 use App\Assistant\DirectChat;
 use App\Assistant\Relay;
 use App\Assistant\VoiceMessage;
+use App\Console\DmAccess;
 use App\Console\DmEvents;
 use App\Console\Link;
 use App\EventAbstract;
@@ -30,6 +31,14 @@ final class MessageCreate extends EventAbstract
     {
         // Bots are never answered, which includes this bot's own messages. Neither are webhooks.
         if ($message->guild_id !== null || $message->author === null || $message->author->bot || $message->webhook_id !== null) {
+            return;
+        }
+
+        // Before anything else: someone who is not answered gets no text, no typing sign, no call to Claude, and
+        // nothing they sent is downloaded or reported.
+        if (! DmAccess::allows($discord, (string) $message->author->id)) {
+            $discord->getLogger()->info('Ignored a DM from someone not on the allowlist', ['user' => (string) $message->author->id]);
+
             return;
         }
 
