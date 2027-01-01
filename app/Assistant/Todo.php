@@ -7,6 +7,7 @@ namespace App\Assistant;
 use App\Console\Client;
 use App\Console\ConsoleUnreachableException;
 use App\Console\Posting;
+use App\Support\GuildAllowlist;
 use App\Console\State;
 use Discord\Discord;
 use React\Promise\PromiseInterface;
@@ -237,6 +238,11 @@ final class Todo
         $authorId = is_string($change['author_id'] ?? null) ? $change['author_id'] : null;
         $channelId = is_string($change['channel_id'] ?? null) ? $change['channel_id'] : null;
         $channel = $channelId === null ? null : $this->discord->getChannel($channelId);
+
+        // The console names the channel, so it is checked here too: nothing is posted in a server the bot does not work in.
+        if ($channel?->guild_id !== null && ! GuildAllowlist::fromEnv()->allows((string) $channel->guild_id)) {
+            $channel = null;
+        }
         $post = fn ($channel) => $channel->sendMessage(Posting::builder($this->discord, $text));
         $dm = $authorId === null ? null : fn () => Posting::dm($this->discord, $authorId)->then($post);
 

@@ -399,6 +399,20 @@ final class TodoCommandTest extends CommandTestCase
         $this->assertSame(['sent the-channel'], $this->events, 'In the channel, not in a DM.');
     }
 
+    public function testDoesNotPostInAChannelOfAServerTheBotDoesNotWorkIn(): void
+    {
+        $this->setEnv(['ALLOWED_GUILDS' => '100', 'READ_ONLY_GUILDS' => '200']);
+        $link = $this->startedPolling();
+        $channel = $this->dm('the-channel');
+        $channel->guild_id = '200';
+        $this->knownChannels['777'] = $channel;
+        $this->changesAnswer = [200, ['cursor' => 41, 'changes' => [['event_id' => 41, 'public_id' => 'R-7', 'status' => 'done', 'author_id' => '555', 'channel_id' => '777']]]];
+
+        await($link->todo->poll());
+
+        $this->assertSame(['sent 555'], $this->events, 'In the DM of the person who asked, not in the server.');
+    }
+
     public function testFallsBackToTheDmWhenTheChannelCannotBePostedIn(): void
     {
         $link = $this->startedPolling();
