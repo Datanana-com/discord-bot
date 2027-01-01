@@ -271,6 +271,12 @@ final class VoiceSession
 
     private readonly MemoryWriter $writer;
 
+    /**
+     * To-dos by voice, in a meeting started for them: see {@see VoiceTodos}. Null in every other call. Such a call
+     * keeps no audio of anyone, and its folder is deleted once it is over.
+     */
+    private ?VoiceTodos $todos = null;
+
     private readonly Lookups $lookups;
 
     /** Resolved once everything handed off so far is looked up, and posted. It never rejects. */
@@ -631,9 +637,11 @@ final class VoiceSession
      *        The server's settings, when they were already read.
      * @param Speech|null $speech The voice, when it was started before the bot joined: see {@see Speech::start()}.
      *
+     * @param bool $todos Whether to-dos can be asked for by voice: see {@see VoiceTodos}.
+     *
      * @throws Throwable When the list of who opted out can't be read. Nothing is recorded then.
      */
-    public static function start(VoiceClient $vc, Channel|Thread $textChannel, Discord $discord, ?array $settings = null, ?Speech $speech = null): self
+    public static function start(VoiceClient $vc, Channel|Thread $textChannel, Discord $discord, ?array $settings = null, ?Speech $speech = null, bool $todos = false): self
     {
         // Read before anything else, and only now: someone may have opted out while the bot was joining.
         $optedOut = array_fill_keys((new OptOuts())->all(), true);
@@ -671,6 +679,17 @@ final class VoiceSession
             Memory::fromEnv(),
             new UserSettings($discord->getLogger()),
         );
+        if ($todos) {
+            $session->todos = new VoiceTodos(
+                $discord,
+                (string) $textChannel->id,
+                fn (MessageBuilder $message) => $textChannel->sendMessage($message)->catch(
+                    fn (Throwable $e) => $session->log('warning', 'Could not post in the text channel: ' . $e->getMessage()),
+                ),
+                $session->log(...),
+            );
+        }
+
         $session->listen();
         $session->wait();
         // The voice loads now (unless it already does), and keeps running: the first sentence of an answer doesn't wait for that.
@@ -1009,6 +1028,10 @@ final class VoiceSession
                 // Not over while something is still looked up: until its answer is posted, whoever asked can still opt out.
                 $this->allLookedUp->then(function () {
                     unset(self::$unfinished[$this->id]);
+
+                    if ($this->todos !== null) {
+                        $this->deleteCallFolder($this->directory);
+                    }
                 });
 
                 // Everything said is transcribed by now. The whisper server ends with the last call, and the call is over once it has.
@@ -1130,6 +1153,11 @@ final class VoiceSession
             }
 
             // Someone who leaves and rejoins gets a new stream, so every stream gets its own file.
+            // A meeting for to-dos keeps no audio: what is said is transcribed from clips that are deleted at once.
+            if ($this->todos !== null) {
+                return '/dev/null';
+            }
+
             $wav = sprintf('%s/%s-%d.wav', $this->directory, $userId, ++$this->files);
             $this->audio[$userId][] = $wav;
 
@@ -1313,7 +1341,64 @@ final class VoiceSession
             && ! ($this->leavePhrase !== '' && self::mentions($text, $this->leavePhrase))
             && ! ($this->stopPhrase !== '' && self::mentions($text, $this->stopPhrase))
             && ! $this->onlyCalls($text)
-            && self::mentions($text, $this->wakeWord);
+            && self::mentions($text, $this->wakeWord)
+            && $this->todoIn($text) === null;
+    }
+
+    /**
+     * The to-do a sentence asks for, when the call takes them: see {@see VoiceTodos::parse()}.
+     */
+    private function todoIn(string $text): ?string
+    {
+        if ($this->todos === null) {
+            return null;
+        }
+
+        foreach (self::spellings($this->wakeWord) as $spelling) {
+            $pattern = self::pattern($spelling);
+
+            if ($pattern !== null) {
+                $text = (string) preg_replace($pattern, ' ', $text);
+            }
+        }
+
+        return VoiceTodos::parse($text);
+    }
+
+    /**
+     * Drafts a to-do, when everyone who was in the call when it was said, and everyone in it now, may file one and
+     * is being recorded.
+     *
+     * @param list<string>|null $people Who was in the call then: see {@see group()}.
+     */
+    private function takeTodo(string $userId, string $request, ?array $people): void
+    {
+        $now = self::peopleIn($this->vc->channel, (string) $this->discord->id);
+        $everyone = array_values(array_unique([...($people ?? []), ...$now, $userId]));
+
+        if ($people === null || array_filter($everyone, $this->hasOptedOut(...)) !== [] || ! VoiceTodos::allows($this->discord, $everyone)) {
+            $this->log('info', 'Not drafting a to-do', ['user' => $userId, 'reason' => 'someone in the call may not file one']);
+            $this->todos?->say(VoiceTodos::NOT_ALLOWED);
+
+            return;
+        }
+
+        $this->todos?->draft($userId, $request);
+    }
+
+    /**
+     * Deletes a call's folder with everything in it: the transcript and who was there.
+     */
+    private function deleteCallFolder(string $path): void
+    {
+        foreach (array_diff(@scandir($path) ?: [], ['.', '..']) as $entry) {
+            $inner = "{$path}/{$entry}";
+            is_dir($inner) && ! is_link($inner) ? $this->deleteCallFolder($inner) : @unlink($inner);
+        }
+
+        if (! @rmdir($path)) {
+            $this->log('warning', 'Could not delete the folder of a meeting for to-dos');
+        }
     }
 
     /**
@@ -1549,6 +1634,15 @@ final class VoiceSession
 
                 if (! $called && ! self::mentions($text, $this->wakeWord)) {
                     $this->log('debug', 'Not answering', ['user' => $userId, 'reason' => 'Claude was not addressed']);
+
+                    return null;
+                }
+
+                // A to-do is drafted by the bot itself: Claude is not asked about it.
+                $request = $this->todoIn($text);
+
+                if ($request !== null) {
+                    $this->takeTodo($userId, $request, $people);
 
                     return null;
                 }

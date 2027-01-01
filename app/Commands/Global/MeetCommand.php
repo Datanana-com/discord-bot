@@ -10,6 +10,7 @@ use App\Settings\GuildSettings;
 use App\Voice\MeetCooldown;
 use App\Voice\Meeting;
 use App\Voice\VoiceSession;
+use App\Voice\VoiceTodos;
 use Discord\Builders\MessageBuilder;
 use Discord\Http\Exceptions\NoPermissionsException;
 use Discord\Parts\Application\Command\Option;
@@ -36,7 +37,13 @@ final class MeetCommand extends CommandAbstract
         ['type' => Option::USER, 'name' => 'person2', 'description' => 'Someone else to invite.'],
         ['type' => Option::USER, 'name' => 'person3', 'description' => 'Someone else to invite.'],
         ['type' => Option::USER, 'name' => 'person4', 'description' => 'Someone else to invite.'],
+        ['type' => Option::BOOLEAN, 'name' => self::TODOS, 'description' => 'Take to-dos by voice. No audio is kept.'],
     ];
+
+    /** The option that lets to-dos be asked for by voice. */
+    private const string TODOS = 'todos';
+
+    private const string TODOS_REFUSED = 'To-dos by voice need everyone invited, and you, to be allowed to file them. Start the meeting without them, or invite only people who are.';
 
     /** What the people in a meeting and the bot may do in its channel: View Channel, Connect and Speak. */
     private const int ACCESS = (1 << Permission::VIEW_CHANNEL) | (1 << Permission::CONNECT) | (1 << Permission::SPEAK);
@@ -66,6 +73,13 @@ final class MeetCommand extends CommandAbstract
             return $this->refuse($interaction, '/meet', $problem);
         }
 
+        $invited = $this->invited($interaction);
+        $todos = $this->wantsTodos($interaction);
+
+        if ($todos && ! VoiceTodos::allows($this->discord, [(string) $interaction->user?->id, ...$invited])) {
+            return $this->refuse($interaction, '/meet', self::TODOS_REFUSED);
+        }
+
         // Counted once the meeting is allowed: a refusal above costs nothing. Only the people invited are pinged, so this is what limits it.
         $guildId = (string) $interaction->guild_id;
         $userId = (string) $interaction->user?->id;
@@ -77,13 +91,11 @@ final class MeetCommand extends CommandAbstract
             return $this->refuse($interaction, '/meet', 'You can start one meeting every ' . (MeetCooldown::SECONDS / 60) . " minutes. Try again in {$minutes} " . ($minutes === 1 ? 'minute' : 'minutes') . '.');
         }
 
-        $invited = $this->invited($interaction);
-
         // Making the channel and joining it can take longer than the 3 seconds Discord waits for a response.
         return $this->starting($interaction, fn () => $interaction->acknowledgeWithResponse()
             ->then(fn () => $guild->channels->save($guild->channels->create($this->channel($interaction, $guild, $invited))))
             ->then(
-                fn (Channel $channel) => $this->meet($interaction, $guild, $channel, $invited, $settings, $guildId, $userId),
+                fn (Channel $channel) => $this->meet($interaction, $guild, $channel, $invited, $settings, $guildId, $userId, $todos),
                 function (Throwable $e) use ($interaction, $guildId, $userId) {
                     // No meeting was made, so it does not count against the person.
                     MeetCooldown::release($guildId, $userId);
@@ -104,14 +116,14 @@ final class MeetCommand extends CommandAbstract
      * @param list<string> $invited
      * @param array{wake_word: ?string, language: ?string, voice: ?string, model: ?string, record_role: ?string} $settings
      */
-    private function meet(Interaction $interaction, Guild $guild, Channel $channel, array $invited, array $settings, string $guildId, string $userId)
+    private function meet(Interaction $interaction, Guild $guild, Channel $channel, array $invited, array $settings, string $guildId, string $userId, bool $todos)
     {
         // From now on: the people invited can already see the channel, and join it before the bot has.
         $meeting = Meeting::open($channel, $guild, $this->discord, count($invited));
 
         // Like /record, answers and the summary go where the command was used: the meeting's own chat is deleted with it.
-        return $this->record($interaction, $channel, $interaction->channel ?? $channel, $settings)->then(
-            function (VoiceSession $session) use ($interaction, $channel, $meeting, $invited) {
+        return $this->record($interaction, $channel, $interaction->channel ?? $channel, $settings, $todos)->then(
+            function (VoiceSession $session) use ($interaction, $channel, $meeting, $invited, $todos) {
                 if (! $meeting->recordedBy($session)) {
                     return $interaction->updateOriginalResponse(MessageBuilder::new()->setContent('The meeting was over before I could join it, so I deleted its channel.'));
                 }
@@ -122,6 +134,7 @@ final class MeetCommand extends CommandAbstract
                         . $this->howToTalk($session)
                         . ' It ends when everyone has left, and its channel is deleted. Use /optout if you don\'t want to be recorded.'
                         . self::REMEMBERED
+                        . ($todos ? $this->howToAskForATodo($session) : '')
                     ))
                     // In a message of its own: Discord doesn't notify the people mentioned in a response that was edited.
                     ->then(fn () => $invited === [] ? null : $interaction->sendFollowUpMessage(
@@ -129,6 +142,7 @@ final class MeetCommand extends CommandAbstract
                             ->setContent(
                                 implode(' ', array_map(fn (string $id) => "<@{$id}>", $invited))
                                 . " You are invited to the meeting in <#{$channel->id}>. It is recorded: use /optout if you don't want to be."
+                                . ($todos ? ' To-dos can be asked for by voice in it.' : '')
                             )
                             // Only the people invited are pinged.
                             ->setAllowedMentions(['parse' => [], 'users' => $invited])
@@ -155,10 +169,30 @@ final class MeetCommand extends CommandAbstract
         $ids = [];
 
         foreach ($interaction->data?->options ?? [] as $option) {
-            $ids[] = (string) $option->value;
+            if ($option->name !== self::TODOS) {
+                $ids[] = (string) $option->value;
+            }
         }
 
         return array_values(array_diff(array_unique($ids), [(string) $interaction->user?->id, (string) $this->discord->id]));
+    }
+
+    private function wantsTodos(Interaction $interaction): bool
+    {
+        foreach ($interaction->data?->options ?? [] as $option) {
+            if ($option->name === self::TODOS) {
+                return (bool) $option->value;
+            }
+        }
+
+        return false;
+    }
+
+    private function howToAskForATodo(VoiceSession $session): string
+    {
+        $name = VoiceSession::wakeWordName($session->wakeWord);
+
+        return ' To-dos by voice are on: say "' . ($name === '' ? '' : "{$name}, ") . 'add a to-do: ..." and press the button under the draft. No audio is kept, and the transcript is deleted when the call ends.';
     }
 
     /**

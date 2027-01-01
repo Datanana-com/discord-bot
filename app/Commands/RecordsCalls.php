@@ -100,7 +100,7 @@ trait RecordsCalls
      *
      * @return PromiseInterface<VoiceSession> Rejects with what to tell whoever used the command, when the call couldn't start.
      */
-    private function record(Interaction $interaction, Channel $voiceChannel, Channel|Thread $textChannel, array $settings): PromiseInterface
+    private function record(Interaction $interaction, Channel $voiceChannel, Channel|Thread $textChannel, array $settings, bool $todos = false): PromiseInterface
     {
         // The voice starts now and not once the bot has joined: Kokoro takes 7 to 17 s to load, and the call is
         // joined in a few. A folder of its own, as the call's is made when it starts.
@@ -108,7 +108,7 @@ trait RecordsCalls
         $speech->start(sys_get_temp_dir() . '/discord-bot-voice-' . bin2hex(random_bytes(6)));
 
         return $this->discord->joinVoiceChannel($voiceChannel, mute: false, deaf: false)->then(
-            function (VoiceClient $vc) use ($interaction, $textChannel, $settings, $speech) {
+            function (VoiceClient $vc) use ($interaction, $textChannel, $settings, $speech, $todos) {
                 // The bot was told to stop while it was joining: nothing would stop this call before it ends.
                 if (VoiceSession::refusesNewCalls()) {
                     $vc->close();
@@ -118,7 +118,7 @@ trait RecordsCalls
                 }
 
                 try {
-                    return VoiceSession::start($vc, $textChannel, $this->discord, $settings, $speech);
+                    return VoiceSession::start($vc, $textChannel, $this->discord, $settings, $speech, $todos);
                 } catch (Throwable $e) {
                     // The call starts with the list as it is now, which could still be read before joining.
                     $vc->close();

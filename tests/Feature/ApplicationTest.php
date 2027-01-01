@@ -603,10 +603,10 @@ final class ApplicationTest extends TestCase
 
         // /meet takes up to four people. Discord refuses a command whose required options don't come first.
         $this->assertSame(
-            ['person' => Option::USER, 'person2' => Option::USER, 'person3' => Option::USER, 'person4' => Option::USER],
+            ['person' => Option::USER, 'person2' => Option::USER, 'person3' => Option::USER, 'person4' => Option::USER, 'todos' => Option::BOOLEAN],
             array_column($commands->payloads['meet']['options'], 'type', 'name'),
         );
-        $this->assertSame([true, null, null, null], array_map(fn (array $option) => $option['required'] ?? null, $commands->payloads['meet']['options']));
+        $this->assertSame([true, null, null, null, null], array_map(fn (array $option) => $option['required'] ?? null, $commands->payloads['meet']['options']));
         $this->assertNull($commands->payloads['meet']['default_member_permissions'], 'Anyone who can use slash commands can use it.');
 
         // A command without them is sent as such, which also removes the ones Discord still has.
